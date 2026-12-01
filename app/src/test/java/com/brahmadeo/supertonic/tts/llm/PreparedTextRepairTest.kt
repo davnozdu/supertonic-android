@@ -19,6 +19,7 @@ class PreparedTextRepairTest {
     @Test fun misplacedMarkAndLostYoAreFixedInPlace() {
         assertEquals("Из о́кон льются пе́сни.", repaired("Из окон льются песни.", "Из о́кон льют́ся пе́сни."))
         assertEquals("Весь нос в кровь — так и тикёт!", repaired("Весь нос в кровь - так и тикёт!", "Весь нос в кровь — так и тике́т!")?.replace("́", ""))
+        assertEquals("Замо́к на двери́.", repaired("Замок на двери.", "Зам+ок на две́ри.")?.replace("две́ри", "двери́"))
     }
 
     @Test fun droppedOrAddedWordIsRestoredFromSource() {

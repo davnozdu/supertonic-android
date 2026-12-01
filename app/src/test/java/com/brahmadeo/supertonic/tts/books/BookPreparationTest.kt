@@ -26,6 +26,28 @@ class BookPreparationTest {
 
     // ------------------------------------------------------------ text and structure
 
+    @Test fun ageSurvivesVotesBuildAndExportWithoutGuessingMissingAge() {
+        val r = request(candidate("c1", "коля", "m"))
+        fun withAge(age: String) = answer(character("boy", "Коля", "\"c1\"", "m")).apply {
+            getJSONArray("characters").getJSONObject(0).put("age_group", age)
+        }
+        val combined = CastCheck.combine(listOf(withAge("child"), withAge("?")), r)
+        val cast = CastCheck.build(r, combined, emptyMap(), "")
+        assertEquals("child", cast.characters.single().ageGroup)
+        assertEquals("child", CastCheck.export(cast, r).getJSONArray("characters").getJSONObject(0).getString("age_group"))
+        assertEquals("?", CastCheck.combine(listOf(withAge("child"), withAge("adult")), r).getJSONArray("characters").getJSONObject(0).getString("age_group"))
+        assertEquals("adult", CastCheck.combine(listOf(withAge("adult"), withAge("adult"), withAge("mature")), r).getJSONArray("characters").getJSONObject(0).getString("age_group"))
+    }
+
+    @Test fun motherAndBrotherIdsAreNotRejectedAsReservedOther() {
+        val r = request(candidate("c1", "мать", "f"), candidate("c2", "брат", "m"))
+        val ans = answer(character("mother", "мать", "\"c1\"", "f") + "," + character("brother", "брат", "\"c2\"", "m"))
+        val cast = CastCheck.build(r, ans, emptyMap(), "")
+        assertEquals(listOf("mother", "brother"), cast.characters.map { it.id })
+        val reserved = CastCheck.build(r, answer(character("other", "прочее", "\"c1\"", "f") + "," + character("author", "автор", "\"c2\"", "m")), emptyMap(), "")
+        assertEquals(emptyList<String>(), reserved.characters.map { it.id })
+    }
+
     @Test fun normalizationIsMechanical() {
         assertEquals("— Да, — сказал Рогожин… «Вот»", BookStructure.normalize("-- Да, - сказал Pогожин[1]... \"Вот\""))
         assertEquals("— Нет.", BookStructure.normalize("­– Нет¹."))
@@ -49,11 +71,17 @@ class BookPreparationTest {
             count = counts.sum(); counts.forEachIndexed { i, n -> if (n > 0) sections[i] = n }
         }
         val sections = (1..4).map { EpubBook.Section("s$it", "Рассказ $it") }
-        val b = EpubBook("Т", "", sections, emptyList())
+        val b = EpubBook("Т", "", sections, (0..3).flatMap { s -> (1..5).map { EpubBook.Paragraph(s, "Абзац $it") } })
         assertTrue(BookStructure.collection(b, listOf(c("а", 30, 0, 0, 0), c("б", 0, 20, 1, 0), c("в", 0, 0, 25, 0))))
         assertFalse(BookStructure.collection(b, listOf(c("а", 10, 10, 10, 10), c("б", 5, 6, 7, 8))))
         // Repeated titles («Тед», «Оливия», «Тед»): chapters of a novel with several narrators.
         assertFalse(BookStructure.collection(b.copy(sections = sections.map { it.copy(title = "Тед") }), listOf(c("а", 30, 0, 0, 0))))
+        // Один рассказ, разрезанный на файлы без оглавления: титул (1 абзац) + две части. Не сборник.
+        val split = EpubBook("Т", "", (1..3).map { EpubBook.Section("s$it", "ch$it") },
+            listOf(EpubBook.Paragraph(0, "Крауч-энд")) + (1..250).map { EpubBook.Paragraph(1, "т") } + (1..100).map { EpubBook.Paragraph(2, "т") })
+        assertFalse(BookStructure.collection(split, listOf(c("лонни", 0, 66, 11), c("дорис", 0, 24, 17), c("веттер", 0, 39, 18))))
+        // Четыре части, где главные герои переходят из части в часть, — главы одной истории, а не рассказы.
+        assertFalse(BookStructure.collection(b, listOf(c("а", 30, 12, 0, 0), c("б", 0, 20, 1, 0), c("в", 0, 0, 25, 0))))
     }
 
     @Test fun epubNestedContentsNotesAndNoterefs() {
@@ -147,6 +175,14 @@ class BookPreparationTest {
     private fun answer(chars: String, other: String = "[]") = JSONObject("""{"characters":[$chars],"other":$other}""")
     private fun character(id: String, name: String, refs: String, gender: String = "m") =
         """{"id":"$id","name":"$name","gender":"$gender","candidates":[$refs]}"""
+
+    @Test fun twoEqualMergesWithDifferentGendersStillNeedTheThirdVote() {
+        val r = request(candidate("c1", "Саша"))
+        val male = answer(character("sasha", "Саша", "\"c1\"", "m"))
+        val female = answer(character("sasha", "Саша", "\"c1\"", "f"))
+        assertFalse(CastCheck.sameMerges(male, female, r))
+        assertTrue(CastCheck.sameMerges(female, answer(character("alexandra", "Саша", "\"c1\"", "f")), r))
+    }
     private fun checks(vararg verdicts: Triple<String, String, String>, character: String = "g") = JSONObject().put("checks", JSONArray(verdicts.map {
         JSONObject().put("character", character).put("anchor", it.first).put("candidate", it.second).put("verdict", it.third)
     }))

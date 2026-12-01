@@ -7,6 +7,36 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ReplyIndexTest {
+    @Test fun startingAtADialogueParagraphKeepsItsFirstWordsBeforeTheAuthorRemark() {
+        val text = "— Ну, смелее, — повторил Павел. — Загляни в пакет."
+        val plan = listOf(VoiceRoleText("— Ну, смелее, ", VoiceRole.MALE, "pavel"),
+            VoiceRoleText("— повторил Павел. ", VoiceRole.AUTHOR),
+            VoiceRoleText("— Загляни в пакет.", VoiceRole.MALE, "pavel"))
+        val builder = ReplyIndex.Companion.Builder()
+        builder.add("Повествование перед разговором и несколько предыдущих слов.", null)
+        builder.add(text, plan)
+        val (codes, data) = builder.export()
+        val ready = "— Ну, смеле́е, — повтори́л Па́вел. — Загляни́ в паке́т."
+        val actual = ReplyIndex.parse(codes, data).resolve(ready, emptyList()) { _, _ -> null }!!
+        assertEquals(listOf(VoiceRole.MALE, VoiceRole.AUTHOR, VoiceRole.MALE), actual.map { it.role })
+        assertEquals("— Ну, смеле́е, ", actual.first().text)
+        assertEquals(ready, actual.joinToString("") { it.text })
+    }
+    @Test fun sharedFourWordsNeverSpreadCharacterVoiceIntoNarration() {
+        val speech = "— И вот ты уже проиграл эту игру."
+        val prose = "И вот ты уже думаешь лишь о предстоящей игре и забываешь вчерашнюю обиду."
+        for (speechFirst in listOf(true, false)) {
+            val builder = ReplyIndex.Companion.Builder()
+            fun line() = builder.add(speech, listOf(VoiceRoleText(speech, VoiceRole.FEMALE, "anna")))
+            if (speechFirst) line()
+            builder.add(prose, null)
+            if (!speechFirst) line()
+            val (codes, data) = builder.export()
+            val idx = ReplyIndex.parse(codes, data)
+            assertNull(idx.resolve(prose, emptyList()) { _, _ -> null })
+            assertEquals(VoiceRole.FEMALE, idx.resolve(speech, emptyList()) { _, _ -> null }!!.first().role)
+        }
+    }
     private val narration = "Черноволосый сосед в крытом тулупе всё это разглядел, частию от нечего делать, и наконец спросил."
     private val ask = "— Зябко?"
     private val paragraph = "— Очень, — ответил сосед с чрезвычайною готовностью, — и заметьте, это еще оттепель. Что ж, если бы мороз?"
@@ -56,5 +86,38 @@ class ReplyIndexTest {
         assertEquals(ReplyIndex.Voice(VoiceRole.AUTHOR, null), ReplyIndex.voice("a:someone"))
         val bad = runCatching { ReplyIndex.parse(listOf("m"), java.util.Base64.getEncoder().encodeToString(ByteArray(10).also { it[9] = 5 })) }
         assertEquals(true, bad.isFailure)
+    }
+
+    /** Реплика в начале абзаца: четырёх слов для окна ещё нет — раньше такие слова выпадали и читались автором. */
+    @Test fun replyAtParagraphStartIsFound() {
+        val text = "— Ты пришёл, — сказала Анна Павловна."
+        val builder = ReplyIndex.Companion.Builder()
+        builder.add(text, listOf(
+            VoiceRoleText("— Ты пришёл, ", VoiceRole.FEMALE, "anna"),
+            VoiceRoleText("— сказала Анна Павловна.", VoiceRole.AUTHOR)))
+        val (codes, index) = builder.export()
+        val resolved = ReplyIndex.parse(codes, index)!!.resolve(text, emptyList()) { role, _ -> role.name }
+        assertEquals(VoiceRole.FEMALE, resolved!!.first().role)
+    }
+
+    /** Повествование без реплик остаётся за автором. */
+    @Test fun narrationStaysAuthor() {
+        val text = "Анна Павловна вошла и села у окна."
+        val builder = ReplyIndex.Companion.Builder()
+        builder.add(text, listOf(VoiceRoleText(text, VoiceRole.AUTHOR)))
+        val (codes, index) = builder.export()
+        val resolved = ReplyIndex.parse(codes, index)!!.resolve(text, emptyList()) { role, _ -> role.name }
+        assertEquals(VoiceRole.AUTHOR, resolved!!.single().role)
+    }
+
+    @Test fun unrelatedLongTextCannotInheritASpeakerFromOneExternalWindow() {
+        val spoken = "Вчера у дома Анна ждала меня очень долго."
+        val builder = ReplyIndex.Companion.Builder()
+        builder.add(spoken, listOf(VoiceRoleText(spoken, VoiceRole.FEMALE, "anna")))
+        val (codes, data) = builder.export()
+        val idx = ReplyIndex.parse(codes, data)
+        val unrelated = "Анна взяла старую книгу и спокойно ушла домой."
+        assertNull(idx.resolve(unrelated, listOf("вчера", "у", "дома")) { _, _ -> null })
+        assertEquals(VoiceRole.FEMALE, idx.resolve(spoken, emptyList()) { _, _ -> null }!!.first().role)
     }
 }

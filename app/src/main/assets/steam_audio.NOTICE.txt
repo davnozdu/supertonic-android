@@ -1,0 +1,5 @@
+Steam Audio 4.8.1 — Copyright (c) Valve Corporation.
+Licensed under the Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
+Source: https://github.com/ValveSoftware/steam-audio (binary release steamaudio_4.8.1.zip, libphonon.so for Android ARM,
+debug information stripped, code unchanged). Third-party components and their licenses: steam_audio_THIRDPARTY.md.
+Used by MyTTS for the headphone scene (binaural voices, room reflections, virtual 5.1 background).

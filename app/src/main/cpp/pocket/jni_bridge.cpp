@@ -31,9 +31,15 @@ Java_com_brahmadeo_supertonic_tts_pocket_NativePocketTts_nativeCreate(
         JNIEnv* env, jobject, jstring models, jstring voices, jstring precision,
         jfloat temperature, jint lsd_steps, jint threads, jint sentence_pause_ms,
         jint max_text_tokens, jint eos_extra) {
-    const char* model_path = env->GetStringUTFChars(models, nullptr);
-    const char* voice_path = env->GetStringUTFChars(voices, nullptr);
-    const char* precision_value = env->GetStringUTFChars(precision, nullptr);
+    const char* model_path = models ? env->GetStringUTFChars(models, nullptr) : nullptr;
+    const char* voice_path = voices ? env->GetStringUTFChars(voices, nullptr) : nullptr;
+    const char* precision_value = precision ? env->GetStringUTFChars(precision, nullptr) : nullptr;
+    if (!model_path || !voice_path || !precision_value) {
+        if (model_path) env->ReleaseStringUTFChars(models, model_path);
+        if (voice_path) env->ReleaseStringUTFChars(voices, voice_path);
+        if (precision_value) env->ReleaseStringUTFChars(precision, precision_value);
+        return 0;
+    }
     auto* engine = new Engine();
     // The upstream C API defaults to a relative "models/tokenizer.model".
     // Android stores assets in the app-private model directory, so pass the
@@ -55,8 +61,13 @@ Java_com_brahmadeo_supertonic_tts_pocket_NativePocketTts_nativeSynthesize(
     auto* engine = engine_from(value);
     if (!engine || !engine->tts) return JNI_FALSE;
     std::lock_guard<std::mutex> guard(engine->synth_mutex);
-    const char* utf8 = env->GetStringUTFChars(text, nullptr);
-    const char* voice_utf8 = env->GetStringUTFChars(voice, nullptr);
+    const char* utf8 = text ? env->GetStringUTFChars(text, nullptr) : nullptr;
+    const char* voice_utf8 = voice ? env->GetStringUTFChars(voice, nullptr) : nullptr;
+    if (!utf8 || !voice_utf8) {
+        if (utf8) env->ReleaseStringUTFChars(text, utf8);
+        if (voice_utf8) env->ReleaseStringUTFChars(voice, voice_utf8);
+        return JNI_FALSE;
+    }
     if(seed>=0) ptt_seed(static_cast<uint64_t>(seed));
     void* stream = ptt_stream_start(engine->tts, utf8, voice_utf8);
     env->ReleaseStringUTFChars(text, utf8);
@@ -73,6 +84,7 @@ Java_com_brahmadeo_supertonic_tts_pocket_NativePocketTts_nativeSynthesize(
         if(count<=0) return true;
         std::vector<float> samples(count);
         const int read = sonicReadFloatFromStream(tempo,samples.data(),count);
+        if(read<=0) return true;
         jfloatArray chunk = env->NewFloatArray(read);
         if(!chunk) return false;
         env->SetFloatArrayRegion(chunk,0,read,samples.data());
@@ -111,7 +123,12 @@ Java_com_brahmadeo_supertonic_tts_pocket_NativePocketTts_nativeDestroy(JNIEnv*, 
     auto* engine = engine_from(value);
     if (!engine) return;
     { std::lock_guard<std::mutex> guard(engine->stream_mutex); if (engine->stream) ptt_stream_cancel(engine->stream); }
-    std::lock_guard<std::mutex> guard(engine->synth_mutex);
-    ptt_destroy(engine->tts);
+    void* tts = nullptr;
+    {
+        std::lock_guard<std::mutex> guard(engine->synth_mutex);
+        tts = engine->tts;
+        engine->tts = nullptr;
+    }
+    if (tts) ptt_destroy(tts);
     delete engine;
 }

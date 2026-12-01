@@ -47,6 +47,24 @@ class BookSpeakersTest {
         assertTrue(result.male != null && result.male !in result.characters.values)
     }
 
+    @Test fun aVoiceIsNeverGivenToTwoCharacters() {
+        // Двое просят один и тот же голос подсказкой: второй его не получает — голос уже занят.
+        val cast = BookPackage.Cast(listOf("s1"), listOf(
+            character("a", "m", 50, hint = "ru_igor"),
+            character("b", "m", 40, hint = "ru_igor"),
+            character("c", "m", 30),
+            character("d", "f", 20),
+            character("e", "f", 10, hint = "ru_vika"),
+            character("g", "f", 5, hint = "ru_vika"),
+        ), emptyList())
+        val result = BookVoiceAssign.assign(cast, cis, author = "ru_dmitriy")
+        val voices = result.characters.values.toList()
+        assertEquals("ru_igor", result.characters["a"])
+        assertTrue(result.characters["b"] != "ru_igor")
+        assertEquals(voices.size, voices.distinct().size)
+        assertTrue(result.male !in voices && result.female !in voices && "ru_dmitriy" !in voices)
+    }
+
     @Test fun teraAndUnknownVoiceGenders() {
         assertEquals("m", BookVoiceAssign.gender("ru_m5")); assertEquals("f", BookVoiceAssign.gender("ru_f2"))
         assertNull(BookVoiceAssign.gender("narrator_x"))

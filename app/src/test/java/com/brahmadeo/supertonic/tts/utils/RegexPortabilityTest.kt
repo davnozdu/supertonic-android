@@ -28,9 +28,12 @@ class RegexPortabilityTest {
     }
 
     @Test fun everyRegexLiteralCompilesOnAndroid() {
-        val root = listOf(File("src/main/java"), File("app/src/main/java")).first { it.isDirectory }
+        // Приватная часть лежит в подмодуле: проверяем и её, когда он подтянут.
+        val roots = listOf(File("app/src/main/java"), File("src/main/java"), File("../private/kotlin"), File("private/kotlin"))
+            .filter { it.isDirectory }
+        require(roots.isNotEmpty()) { "нет каталогов с исходниками" }
         val literal = Regex("Regex\\(\"((?:[^\"\\\\]|\\\\.)*)\"")
-        val bad = root.walk().filter { it.extension == "kt" }.flatMap { f ->
+        val bad = roots.asSequence().flatMap { it.walk() }.filter { it.extension == "kt" }.flatMap { f ->
             literal.findAll(f.readText()).map { it.groupValues[1].replace("\\\\", "\u0000").replace("\\\"", "\"").replace("\u0000", "\\") }
                 .filter { !braces(it) }.map { "${f.name}: $it" }
         }.toList()

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "llama.h"
@@ -26,6 +27,7 @@ struct Handle {
     static constexpr int SLOTS = 2;
     std::vector<llama_token> previous[SLOTS];
     std::atomic<bool> cancel{false};
+    std::mutex statsMutex;
     std::string stats;
 };
 
@@ -83,7 +85,8 @@ Java_com_brahmadeo_supertonic_tts_llm_GemmaHexagon_nativeLoad(JNIEnv *env, jobje
                                                               jint threads, jstring jdevice) {
     static bool initialized = false;
     if (!initialized) { llama_backend_init(); initialized = true; }
-    const char *name = env->GetStringUTFChars(jdevice, nullptr);
+    const char *name = jdevice ? env->GetStringUTFChars(jdevice, nullptr) : nullptr;
+    if (name == nullptr) { fail(env, "Gemma NPU: missing device"); return 0; }
     std::string device(name);
     env->ReleaseStringUTFChars(jdevice, name);
     ggml_backend_dev_t dev = ggml_backend_dev_by_name(device.c_str());
@@ -92,7 +95,8 @@ Java_com_brahmadeo_supertonic_tts_llm_GemmaHexagon_nativeLoad(JNIEnv *env, jobje
     llama_model_params mp = llama_model_default_params();
     mp.devices = devices;
     mp.n_gpu_layers = 999;
-    const char *path = env->GetStringUTFChars(jpath, nullptr);
+    const char *path = jpath ? env->GetStringUTFChars(jpath, nullptr) : nullptr;
+    if (path == nullptr) { fail(env, "Gemma NPU: missing model path"); return 0; }
     auto *h = new Handle();
     h->model = llama_model_load_from_file(path, mp);
     env->ReleaseStringUTFChars(jpath, path);
@@ -126,7 +130,8 @@ Java_com_brahmadeo_supertonic_tts_llm_GemmaHexagon_nativeGenerate(JNIEnv *env, j
     auto *h = reinterpret_cast<Handle *>(handle);
     if (h == nullptr) { fail(env, "Gemma NPU not loaded"); return nullptr; }
     h->cancel = false;
-    const char *chars = env->GetStringUTFChars(jprompt, nullptr);
+    const char *chars = jprompt ? env->GetStringUTFChars(jprompt, nullptr) : nullptr;
+    if (chars == nullptr) { fail(env, "Gemma NPU: missing prompt"); return nullptr; }
     std::string prompt(chars);
     env->ReleaseStringUTFChars(jprompt, chars);
     llama_sampler_reset(h->sampler);
@@ -200,8 +205,12 @@ Java_com_brahmadeo_supertonic_tts_llm_GemmaHexagon_nativeGenerate(JNIEnv *env, j
     char stats[192];
     snprintf(stats, sizeof(stats), "slot=%d prompt=%zu reused=%zu prefillMs=%.0f generated=%d decodeMs=%.0f decodeTps=%.1f", slot, tokens.size(), keep, prefillMs,
              generated, decodeMs, generated > 0 ? generated * 1000.0 / decodeMs : 0.0);
-    h->stats = stats;
+    {
+        std::lock_guard<std::mutex> lock(h->statsMutex);
+        h->stats = stats;
+    }
     jbyteArray result = env->NewByteArray((jsize) out.size());
+    if (result == nullptr) return nullptr;
     env->SetByteArrayRegion(result, 0, (jsize) out.size(), reinterpret_cast<const jbyte *>(out.data()));
     return result;
 }
@@ -215,7 +224,13 @@ Java_com_brahmadeo_supertonic_tts_llm_GemmaHexagon_nativeCancel(JNIEnv *, jobjec
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_brahmadeo_supertonic_tts_llm_GemmaHexagon_nativeStats(JNIEnv *env, jobject, jlong handle) {
     auto *h = reinterpret_cast<Handle *>(handle);
-    return env->NewStringUTF(h == nullptr ? "" : h->stats.c_str());
+    if (h == nullptr) return env->NewStringUTF("");
+    std::string copy;
+    {
+        std::lock_guard<std::mutex> lock(h->statsMutex);
+        copy = h->stats;
+    }
+    return env->NewStringUTF(copy.c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL

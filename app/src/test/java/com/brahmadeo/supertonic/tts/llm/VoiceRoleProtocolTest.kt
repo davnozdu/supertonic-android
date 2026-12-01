@@ -24,4 +24,20 @@ class VoiceRoleProtocolTest {
     @Test fun missingParagraphsRejectResponse() {
         assertThrows(IllegalArgumentException::class.java) { VoiceRoleProtocol.parse("{\"paragraphs\":[]}",listOf("Текст")) }
     }
+    @Test fun firstPersonRemarkForcesAuthorRoleEvenWhenModelAssignedCharacter() {
+        val parts = listOf(
+            VoiceRoleText("— Пойдём, ", VoiceRole.MALE, character = "jack", voice = "v1"),
+            VoiceRoleText("— сказал я.", VoiceRole.AUTHOR)
+        )
+        val fixed = VoiceRoleProtocol.enforceFirstPersonNarrator(parts)
+        assertEquals(listOf(VoiceRole.AUTHOR, VoiceRole.AUTHOR), fixed.map { it.role })
+        assertNull(fixed[0].character)
+        assertNull(fixed[0].voice)
+        // Third-person remark stays untouched.
+        val third = listOf(
+            VoiceRoleText("— Пойдём, ", VoiceRole.MALE, character = "jack"),
+            VoiceRoleText("— сказал он.", VoiceRole.AUTHOR)
+        )
+        assertEquals(VoiceRole.MALE, VoiceRoleProtocol.enforceFirstPersonNarrator(third)[0].role)
+    }
 }

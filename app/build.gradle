@@ -21,8 +21,10 @@ cargo {
     // F-Droid Fix: Robustly find rustc/cargo
     def home = System.getenv("HOME")
     def path = System.getenv("PATH")
-    println "DEBUG: HOME=$home"
-    println "DEBUG: PATH=$path"
+    if (!project.hasProperty("quietBuild")) {
+        println "DEBUG: HOME=$home"
+        println "DEBUG: PATH=$path"
+    }
     
     def cargoBin = null
     def rustcBin = null
@@ -44,22 +46,22 @@ cargo {
     }
 
     if (cargoBin != null) {
-        println "DEBUG: Found cargo at $cargoBin"
+        if (!project.hasProperty("quietBuild")) println "DEBUG: Found cargo at $cargoBin"
         cargoCommand = cargoBin
     }
     if (rustcBin != null) {
-        println "DEBUG: Found rustc at $rustcBin"
+        if (!project.hasProperty("quietBuild")) println "DEBUG: Found rustc at $rustcBin"
         rustcCommand = rustcBin
     }
 }
 
-// Task to extract libonnxruntime.so for the Rust build
+// Task to extract libonnxruntime.so and headers for the Rust/Pocket native builds
 tasks.register('extractOnnxLib', Copy) {
     from {
         zipTree(configurations.onnxRuntime.singleFile)
     }
     into layout.buildDirectory.dir("onnxruntime")
-    include "jni/**/libonnxruntime.so"
+    include "jni/**/libonnxruntime.so", "headers/*.h"
 }
 
 // The QNN (NPU) build of ORT ships arm64 only; other ABIs keep the standard ORT libraries.
@@ -93,6 +95,10 @@ tasks.configureEach { task ->
     }
 }
 
+// Наш код приложения лежит в private/kotlin (см. docs/private-repo.md): в приватном
+// репозитории разработки и в публичных снимках релизов это обычный каталог дерева.
+def privateSources = file("$rootDir/private/kotlin")
+
 android {
     namespace 'com.brahmadeo.supertonic.tts'
     compileSdk = 36
@@ -101,6 +107,8 @@ android {
     sourceSets {
         main {
             // Overridden in afterEvaluate
+            // Наш код приложения: private/kotlin (docs/private-repo.md).
+            if (privateSources.isDirectory()) java.srcDirs += privateSources
         }
     }
 
@@ -113,8 +121,8 @@ android {
         applicationId "com.davnozdu.supertonic.tts.fork"
         minSdk 24
         targetSdk 36
-        versionCode 207
-        versionName "5.0.4"
+        versionCode 646
+        versionName "5.0.6"
         // The app is Russian whatever the system language: the default strings are Russian and the
         // older partial es/fr/ko/pt translations stay out of the APK (they mixed with Russian text).
         resourceConfigurations += ["ru"]
@@ -200,7 +208,13 @@ kotlin {
         freeCompilerArgs.addAll(
             "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
         )
+        // Бета-сборка в публичном репозитории (beta-build.yml, -PquietBuild): журнал открыт всем, а предупреждения
+        // компилятора содержат пути и фрагменты нашего кода — глушим их.
+        if (project.hasProperty("quietBuild")) suppressWarnings.set(true)
     }
+}
+if (project.hasProperty("quietBuild")) {
+    tasks.withType(JavaCompile).configureEach { options.compilerArgs += ["-nowarn", "-Xlint:none"] }
 }
 
 dependencies {
@@ -214,6 +228,10 @@ dependencies {
     implementation 'com.google.android.material:material:1.13.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.2.1'
     implementation 'androidx.media:media:1.8.0'
+    implementation 'androidx.media3:media3-exoplayer:1.9.4'
+    // Shizuku: «Освобождать память для быстрой генерации» без root (am kill-all с правами adb).
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
 
     // Compose Bridge & Material 3 Expressive
     def composeBom = platform('androidx.compose:compose-bom:2026.05.00')
@@ -225,12 +243,14 @@ dependencies {
     implementation 'androidx.compose.material:material-icons-extended'
     // Same ORT 1.26 API with the Qualcomm QNN execution provider (NPU) for arm64.
     implementation 'com.microsoft.onnxruntime:onnxruntime-android-qnn:1.26.0'
+    // ORT (even 1.29) pins QNN 2.42, built before the phone's Android 17 HTP drivers; after that OTA Kokoro on the NPU
+    // ran ~1.7x slower while the CPU path stayed the same. The QNN API is backward compatible: newer runtime libs.
+    implementation 'com.qualcomm.qti:qnn-runtime:2.51.0'
     onnxRuntime 'com.microsoft.onnxruntime:onnxruntime-android:1.26.0'
 
-    // LiteRT (TensorFlow Lite rebrand) for running INT4 .tflite assets on Android.
-    // Iteration 1: only verify the AAR drops into the build cleanly alongside ORT.
-    // Pipeline integration arrives in a later iteration.
-    implementation 'com.google.ai.edge.litert:litert:2.1.5'
+    // LiteRT (TensorFlow Lite rebrand): Interpreter for the Supertonic-3 .tflite assets, and CompiledModel (≥2.2,
+    // multi-signature "rung" graphs + XNNPACK weight cache) for the Stable Audio 3 ambience generator.
+    implementation 'com.google.ai.edge.litert:litert:2.3.0'
     implementation 'com.google.ai.edge.litertlm:litertlm-android:0.17.1'
     implementation 'org.pytorch:pytorch_android_lite:2.1.0'
     implementation 'com.facebook.soloader:soloader:0.10.5'

@@ -21,15 +21,18 @@ class OrtVocoder(modelFile: File, threads: Int = Runtime.getRuntime().availableP
     private val session: OrtSession
 
     init {
-        val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(threads)
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        session = OrtSession.SessionOptions().use { opts ->
+            opts.setIntraOpNumThreads(threads)
+            opts.setInterOpNumThreads(1)
+            opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            opts.addConfigEntry("session.intra_op.allow_spinning", "0")
+            opts.addConfigEntry("session.inter_op.allow_spinning", "0")
             try {
-                addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
+                opts.addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
             } catch (_: Throwable) {
             }
+            env.createSession(modelFile.absolutePath, opts)
         }
-        session = env.createSession(modelFile.absolutePath, opts)
     }
 
     /**

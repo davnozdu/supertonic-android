@@ -66,16 +66,25 @@ class HybridEngine(
             val vocF = loaderPool.submit<OrtVocoder> {
                 OrtVocoder(File(onnxDir, "vocoder.onnx"), threads)
             }
-            tokenizer = tokF.get()
-            dp = dpF.get()
-            txtEnc = teF.get()
-            ve = veF.get()
-            voc = vocF.get()
+            try {
+                tokenizer = tokF.get()
+                dp = dpF.get()
+                txtEnc = teF.get()
+                ve = veF.get()
+                voc = vocF.get()
+            } catch (t: Throwable) {
+                for (f in listOf(dpF, teF, veF, vocF)) {
+                    f.cancel(true)
+                    runCatching { (f.get() as? AutoCloseable)?.close() }
+                }
+                throw t
+            }
         } finally {
             loaderPool.shutdown()
         }
     }
 
+    @Volatile private var closed = false
     private val voiceCache = HashMap<String, VoiceStyle>()
 
     // Two-thread pool to run DP and text_encoder in parallel during
@@ -112,6 +121,7 @@ class HybridEngine(
         listener: SupertonicTTS.ProgressListener?,
         sessionId: Long,
     ): ByteArray {
+        if (closed) return ByteArray(0)
         val voice = loadVoice(stylePath)
         val tok = tokenizer.tokenize(text, lang, FIXED_TEXT_LEN)
 
@@ -143,7 +153,9 @@ class HybridEngine(
         teFuture.get()
 
         dpOut.rewind()
-        val durationSec = dpOut.asFloatBuffer().get(0) / speed.coerceAtLeast(0.1f)
+        val rawDuration = dpOut.asFloatBuffer().get(0) / speed.coerceAtLeast(0.1f)
+        if (!rawDuration.isFinite() || rawDuration <= 0f) return ByteArray(0)
+        val durationSec = rawDuration.coerceIn(0.05f, 120f)
 
         // Crop text_emb [1, 256, 320] -> [1, 256, validLen] channels-first.
         val validLen = tok.validLen.coerceAtLeast(1)
@@ -208,7 +220,9 @@ class HybridEngine(
         return out
     }
 
+    @Synchronized
     override fun close() {
+        closed = true
         try { parallel.shutdownNow() } catch (_: Throwable) {}
         try { dp.close() } catch (_: Throwable) {}
         try { txtEnc.close() } catch (_: Throwable) {}

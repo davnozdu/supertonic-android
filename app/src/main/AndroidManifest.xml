@@ -10,11 +10,16 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- «Спросить о книге» by voice (GigaAM on the phone); asked only when the listener taps the microphone. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- KOReader's audiobook plugin talks to MyTTS (queue reading, «Умная книга»): MyTTS must be able to name its uid. -->
+        <package android:name="org.koreader.launcher" />
+        <package android:name="org.koreader.launcher.fdroid" />
     </queries>
 
     <attribution
@@ -22,6 +27,7 @@
         android:label="@string/app_name" />
 
     <application
+        android:name="com.brahmadeo.supertonic.tts.MyTtsApp"
         android:allowBackup="true"
         android:fullBackupContent="@xml/llm_backup_rules"
         android:dataExtractionRules="@xml/llm_extraction_rules"
@@ -31,21 +37,54 @@
         android:supportsRtl="true"
         android:largeHeap="true"
         android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.Supertonic">
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
         <activity android:name=".LlmSettingsActivity" android:exported="false" android:label="Подготовка текста LLM" />
         <activity android:name=".BackgroundMusicActivity" android:exported="false" android:label="Фоновая музыка" />
+        <activity android:name=".DeviceCheckActivity" android:exported="false" android:label="Проверить мой телефон" />
         <activity android:name=".MultilingualActivity" android:exported="false" android:label="Мультиязычная озвучка" />
         <activity android:name=".SleepTimerActivity" android:exported="false" android:label="Таймер сна" />
         <activity android:name=".BooksActivity" android:exported="false" android:label="Книги с голосами персонажей" />
+        <activity android:name=".SmartBookActivity" android:exported="false" android:label="Умная книга" />
         <activity android:name=".QuickReadActivity" android:exported="false" android:theme="@style/Theme.MyTTS.QuickRead" />
+        <activity android:name=".books.smart.ReaderReturnActivity" android:exported="false" android:excludeFromRecents="true"
+            android:noHistory="true" android:taskAffinity="" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity android:name=".asr.VoiceAskActivity" android:exported="false" android:theme="@style/Theme.MyTTS.QuickRead"
+            android:excludeFromRecents="true" android:taskAffinity="" />
         <receiver android:name=".service.SleepTimerReceiver" android:exported="false" />
         <receiver android:name=".service.ReadingControlReceiver" android:exported="false" />
+        <receiver android:name=".utils.MemoryRelief$MemoryReliefReceiver" android:exported="false" />
+        <!-- Shizuku передаёт MyTTS свой binder через этот провайдер. -->
+        <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false" android:enabled="true" android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <activity android:name=".MusicDiagnosticsActivity" android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".SpeechDiagnosticsActivity" android:exported="false" android:excludeFromRecents="true" />
         <service android:name=".utils.ModelDownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".books.prepare.BookPreparationService" android:exported="false" android:foregroundServiceType="dataSync" android:stopWithTask="false" />
+        <service android:name=".books.prepare.BookNightJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".books.prepare.BookResumeJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".ambience.NpuNightJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".ambience.AmbienceGenerationService" android:exported="false" android:foregroundServiceType="dataSync"
+            android:stopWithTask="false" android:process=":soundgen" />
+        <!-- The sound generator gets its own process: when the job ends the process dies, and with it every NPU/dmabuf
+             buffer it took. The reader keeps its own memory and cannot be killed by a 5 GB generation peak. -->
+        <service android:name=".ambience.SoundGenService" android:exported="false" android:foregroundServiceType="dataSync"
+            android:stopWithTask="false" android:process=":soundgen" />
+        <!-- The shared HTP turn for the worker process above (see utils/HtpGate). -->
+        <service android:name=".utils.HtpGateService" android:exported="false" />
+        <service android:name=".books.smart.SmartRecapService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <!-- «Умная книга» commands from the KOReader plugin (audiobook.koplugin): invisible, finishes at once. -->
+        <activity android:name=".books.smart.SmartBookCommandActivity" android:exported="true" android:excludeFromRecents="true"
+            android:noHistory="true" android:taskAffinity="" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- The KOReader plugin's retelling window: state and pause / resume / stop of the speech (ContentResolver.call). -->
+        <provider android:name=".books.smart.SmartBookProvider" android:authorities="${applicationId}.smartbook" android:exported="true" />
+        <service android:name=".books.smart.SmartBookTileService" android:exported="true" android:label="Умная книга"
+            android:icon="@android:drawable/ic_menu_recent_history" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
         <service android:name=".llm.LocalModelDownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
         <activity
             android:name=".MainActivity"
@@ -57,6 +96,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -121,8 +161,11 @@
 
         <service android:name=".service.SupertonicTextToSpeechService"
             android:exported="true"
-            android:label="@string/app_name"
-            android:permission="android.permission.BIND_TEXT_TO_SPEECH_SERVICE">
+            android:label="@string/app_name">
+            <!-- No android:permission: readers bind to the engine from their own process, and
+                 BIND_TEXT_TO_SPEECH_SERVICE is not defined by the platform. On Android 10 every
+                 bind then failed ("Not allowed to bind to service") and Moon+ and other readers
+                 crashed. Google TTS declares none either. Found by the TeraTTS fork 1.6.9. -->
             <intent-filter android:priority="100">
                 <action android:name="android.intent.action.TTS_SERVICE" />
                 <category android:name="android.intent.category.DEFAULT" />

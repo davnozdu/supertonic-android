@@ -41,7 +41,7 @@ class RussianBookNormalizerTest {
     }
     @Test fun abbreviationsFootnotesAndWraps() {
         assertEquals("сим-карта, пин-код, гиф, миди, вайфай, вай-фай, хай-фай.",RussianBookNormalizer.normalize("SIM-карта, PIN-код, GIF, MIDI, WIFI, Wi-Fi, hi-fi."))
-        assertEquals("то есть эф-эс-бэ",RussianBookNormalizer.normalize("т.е. ФСБ"))
+        assertEquals("то есть эфэсбэ́",RussianBookNormalizer.normalize("т.е. ФСБ"))
         assertEquals("зелёный лес",RussianBookNormalizer.normalize("зелё-\nный лес [1]"))
     }
     @Test fun explicitStressAndValueArePreserved() {
@@ -55,5 +55,14 @@ class RussianBookNormalizerTest {
         assertEquals("Он пил молоко. Дальше.", RussianBookNormalizer.normalize("Он пил молоко.* Дальше.", expandNumbers = false, dates = false))
         // A «* * *» separator stays.
         assertEquals("* * *", RussianBookNormalizer.normalize("* * *", expandNumbers = false, dates = false))
+    }
+    @Test fun acronymsAreOneStressedWordWithEndings() {
+        assertEquals("эфэсбэ́ и кагэбэ́", RussianBookNormalizer.acronyms("ФСБ и КГБ"))
+        assertEquals("бэтээ́ром и эфэсбэ́шники смотрели тэвэ́-шоу", RussianBookNormalizer.acronyms("БТРом и ФСБшники смотрели ТВ-шоу"))
+        // one vowel at an edge of consonants is spelled too
+        assertEquals("эфэсо́ и акабэ́", RussianBookNormalizer.acronyms("ФСО и АКБ"))
+        // shouted ordinary words stay words
+        assertEquals("кто там? сто раз! что?", RussianBookNormalizer.acronyms("КТО ТАМ? СТО РАЗ! ЧТО?"))
+        assertEquals("нато и оон", RussianBookNormalizer.acronyms("НАТО и ООН"))
     }
 }

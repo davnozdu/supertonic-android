@@ -4,6 +4,7 @@
 }
 
 # Keep our native bridge
+-keep class com.brahmadeo.supertonic.tts.spatial.SteamAudio { native <methods>; }
 -keep class com.brahmadeo.supertonic.tts.SupertonicTTS { *; }
 
 # Keep AIDL interfaces and their stubs
@@ -57,3 +58,8 @@
     public static void lockHtp();
     public static void unlockHtp();
 }
+
+# Shizuku создаёт пользовательский сервис по имени класса в своём процессе.
+-keep class com.brahmadeo.supertonic.tts.utils.MemoryReliefUserService { *; }
+-keep interface com.brahmadeo.supertonic.tts.utils.IMemoryRelief { *; }
+-keep class com.brahmadeo.supertonic.tts.utils.IMemoryRelief$Stub { *; }

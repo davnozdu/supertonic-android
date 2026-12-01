@@ -14,11 +14,13 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Direct Android inference using the exported v5.5 mel/backbone/head files. */
+/** Direct Android inference using the exported Silero RU (v5.6) / CIS mel/backbone/head files. */
 class SileroEngine(context: Context, val threads: Int = com.brahmadeo.supertonic.tts.utils.EngineThreads.selected(context)) : AutoCloseable {
     private val root = SileroDownload.root(context)
     private val metadata = JSONObject(File(root, "pack.json").readText())
     private val nativeTypes = metadata.optBoolean("types", true)
+    /** v5.6 adds `emphasis` (14 forward arguments) and was trained with a zero focus mask, not None. */
+    private val focusArgs = metadata.optInt("args", 13) >= 14
     private val symbolIds = metadata.getJSONObject("symbol_to_id")
     private val speakers = metadata.getJSONObject("speakers")
     private val prefs = context.applicationContext.getSharedPreferences("SupertonicPrefs", Context.MODE_PRIVATE)
@@ -43,11 +45,13 @@ class SileroEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
             head = LiteModuleLoader.load(File(root, "head.ptl").absolutePath)
             backbone = org.pytorch.executorch.Module.load(File(root, "backbone.pte").absolutePath,
                 org.pytorch.executorch.Module.LOAD_MODE_MMAP, threads)
-            Log.i("SileroTTS", "Silero v5.5 loaded threads=$threads")
+            Log.i("SileroTTS", "${metadata.optString("title", "Silero")} loaded threads=$threads")
         } catch (t: Throwable) { unload(); throw t }
     }
+    @Volatile private var closed = false
     @Synchronized fun synthesize(text: String, voice: String, speed: Float, gain: Float,
         listener: SupertonicTTS.ProgressListener?, sid: Long): ByteArray {
+        if (closed) return ByteArray(0)
         val fixedPauses=prefs.getBoolean("silero_fixed_pauses",false)
         val sentenceMs=if(fixedPauses) prefs.getInt("tera_sentence_pause_ms",420).coerceIn(0,900) else 0
         val parts=SileroText.phrases(text,sentenceMs)
@@ -68,7 +72,7 @@ class SileroEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
             val source = SileroText.prepare(text)
             // These end-symbol quirks were measured on v5.5 RU; other voice packs
             // keep their original input until independently verified.
-            val input = if (nativeTypes) SileroText.modelInput(source) else SileroText.ModelInput(source, false)
+            val input = if (focusArgs) SileroText.modelInputV56(source) else if (nativeTypes) SileroText.modelInput(source) else SileroText.ModelInput(source, false)
             val prepared = if (nativeTypes) input.text else input.text.replace('–', '—')
             if (prepared.isEmpty() || SupertonicTTS.isCancelled()) return ByteArray(0)
             require(prepared.length <= 1200) { "Silero sentence is too long" }
@@ -88,8 +92,11 @@ class SileroEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
             val t = android.os.SystemClock.elapsedRealtime()
             val pauses = prefs.getBoolean("silero_fixed_pauses",false)
             val commaMs = prefs.getInt("tera_comma_pause_ms",180).coerceIn(0,400)
+            // «Пауза на каждой запятой» off (default): only commas between whole parts of the phrase get the fixed pause.
+            val everyComma = prefs.getBoolean(SileroPauseFrames.EVERY_COMMA_KEY,false)
             val durations = prepared.mapIndexedNotNull { index, c ->
-                if (pauses) SileroPauseFrames.forPunctuation(c,commaMs)?.let { (index+1).toLong() to IValue.from(it) } else null
+                if (!pauses || (c==',' && !everyComma && !SileroPauseFrames.commaNeedsPause(prepared,index))) null
+                else SileroPauseFrames.forPunctuation(c,commaMs)?.let { (index+1).toLong() to IValue.from(it) }
             }.toMap().toMutableMap()
             // A synthetic terminal dot protects the last vowel without adding
             // a new sentence pause (the model's natural prefix is ten frames).
@@ -103,7 +110,10 @@ class SileroEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
             )
             if (nativeTypes) {
                 args += IValue.from(Tensor.fromBlob(types, shape))
-                args += IValue.optionalNull()
+                if (focusArgs) {
+                    args += IValue.from(Tensor.fromBlob(LongArray(seq.size), shape))
+                    args += IValue.optionalNull()
+                } else args += IValue.optionalNull()
             }
             val melResult = mel!!.forward(*args.toTypedArray()).toTuple()
             val out = melResult[0].toTensor()
@@ -124,7 +134,8 @@ class SileroEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
             val level = com.brahmadeo.supertonic.tts.utils.SpeechLoudness.scale(listOf(samples), gain,
                 prefs.getBoolean("voice_loudness_normalization", true))
             val base = com.brahmadeo.supertonic.tts.utils.SpeechLoudness.pcm(samples, level)
-            val endPause = if (pauses && source.trimEnd().lastOrNull() in listOf('.', '!', '?', '…')) prefs.getInt("tera_sentence_pause_ms",420).coerceIn(0,900) else 0
+            val endPause = if (pauses && source.trimEnd().lastOrNull() in listOf('.', '!', '?', '…'))
+                com.brahmadeo.supertonic.tts.tera.TeraPunctuationPauses.endPauseMs(source, prefs.getInt("tera_sentence_pause_ms",420).coerceIn(0,900)) else 0
             val missing = com.brahmadeo.supertonic.tts.tera.TeraPunctuationPauses.missingSilenceSamples(base,endPause,48000)
             val bytes = if (missing > 0) base + ByteArray(missing*2) else base
             if (SupertonicTTS.isCancelled()) return ByteArray(0)
@@ -139,9 +150,9 @@ class SileroEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
         } finally { lastUsed = android.os.SystemClock.elapsedRealtime() }
     }
     private fun unload() {
-        mel?.destroy(); head?.destroy(); backbone?.destroy()
+        runCatching { mel?.destroy() }; runCatching { head?.destroy() }; runCatching { backbone?.destroy() }
         mel = null; head = null; backbone = null
         Log.i("SileroTTS", "Silero released from RAM")
     }
-    @Synchronized override fun close() { idle.shutdownNow(); unload() }
+    @Synchronized override fun close() { closed = true; idle.shutdownNow(); unload() }
 }

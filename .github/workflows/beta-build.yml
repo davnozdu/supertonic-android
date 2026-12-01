@@ -35,13 +35,13 @@ jobs:
           REF: ${{ github.event.inputs.ref }}
         run: |
           [ -n "$DEPLOY_KEY" ] || { echo "missing deploy key" >&2; exit 1; }
-          [[ "$REF" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || { echo "bad ref" >&2; exit 1; }
+          [[ "$REF" =~ ^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,99}$ ]] || { echo "bad ref" >&2; exit 1; }
           mkdir -p ~/.ssh && printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/src && chmod 600 ~/.ssh/src
           ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
           export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src -o IdentitiesOnly=yes"
           git init -q src && cd src
           git remote add origin git@github.com:davnozdu/mytts-private.git
-          git fetch -q --depth 1 origin "$REF" && git checkout -q FETCH_HEAD
+          git fetch -q --depth 1 origin -- "$REF" && git checkout -q FETCH_HEAD
           rm -f ~/.ssh/src
           echo "SRC=$GITHUB_WORKSPACE/src" >> "$GITHUB_ENV"
 
@@ -89,8 +89,8 @@ jobs:
         working-directory: src
         run: |
           chmod +x ./gradlew
-          python3 tools/verify_tera_styles.py > /dev/null
-          python3 tools/prepare_silero_runtime.py > /dev/null
+          python3 tools/verify_tera_styles.py > /dev/null 2>&1 || { echo "tera styles verification failed" >&2; exit 1; }
+          python3 tools/prepare_silero_runtime.py > /dev/null 2>&1 || { echo "silero runtime failed" >&2; exit 1; }
           bash tools/prepare_pocket_runtime.sh > /dev/null 2>&1 || { echo "pocket runtime failed" >&2; exit 1; }
           bash tools/prepare_kokoro_runtime.sh > /dev/null 2>&1 || { echo "kokoro runtime failed" >&2; exit 1; }
           bash tools/prepare_gemma_npu_runtime.sh > /dev/null 2>&1 || { echo "gemma runtime failed" >&2; exit 1; }

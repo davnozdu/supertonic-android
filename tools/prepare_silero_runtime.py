@@ -7,6 +7,7 @@ Java classes come from the official 1.5.0 XNNPACK AAR.
 """
 import hashlib
 from pathlib import Path
+import shutil
 import urllib.request
 import zipfile
 
@@ -16,11 +17,24 @@ CACHE.mkdir(exist_ok=True)
 
 def fetch(name, url, digest):
     path = CACHE / name
+    prebuilt = ROOT / 'tools/prebuilt' / name
+    if prebuilt.exists() and hashlib.sha256(prebuilt.read_bytes()).hexdigest() == digest:
+        # kept in the repository so CI never depends on the release CDN, which answers 502/504 now and then
+        shutil.copyfile(prebuilt, path)
+        return path
     if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
         part = path.with_suffix('.part')
-        with urllib.request.urlopen(url, timeout=120) as src, part.open('wb') as dst:
-            import shutil
-            shutil.copyfileobj(src, dst)
+        try:
+            with urllib.request.urlopen(url, timeout=120) as src, part.open('wb') as dst:
+                shutil.copyfileobj(src, dst)
+        except Exception as exc:  # GitHub sometimes answers 502/504 for release assets
+            print(f'download failed ({exc}); falling back to the committed copy')
+            committed = ROOT / 'app/libs/executorch-1.5.0-arm64.aar'
+            if committed.exists() and hashlib.sha256(committed.read_bytes()).hexdigest() == digest:
+                part.unlink(missing_ok=True)
+                shutil.copyfile(committed, path)
+                return path
+            raise
         if hashlib.sha256(part.read_bytes()).hexdigest() != digest:
             part.unlink()
             raise RuntimeError('Runtime checksum mismatch: ' + name)
@@ -30,7 +44,7 @@ def fetch(name, url, digest):
 out = ROOT / 'app/libs/executorch-1.5.0-arm64.aar'
 out.parent.mkdir(exist_ok=True)
 verified = fetch('executorch-1.5.0-arm64.aar',
-    'https://github.com/davnozdu/supertonic-android/releases/download/russian-resources-v1/executorch-1.5.0-arm64.aar',
+    'https://github.com/davnozdu/supertonic-android/releases/download/russian-resources-v2/executorch-1.5.0-arm64.aar',
     '6c870ec2ad275afcd695957241763ce471a59398ffba31242acd24304427dc37')
 import shutil
 shutil.copyfile(verified,out)

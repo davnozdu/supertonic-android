@@ -1,0 +1,14 @@
+MIT KEMAR HRTF measurements, diffuse-field equalized set, horizontal plane.
+Copyright 1994 MIT Media Laboratory.
+Bill Gardner and Keith Martin, HRTF measurements of a KEMAR dummy-head microphone,
+MIT Media Lab Perceptual Computing Technical Report #280, 1994.
+https://sound.media.mit.edu/resources/KEMAR.html
+
+Provided free with no restrictions on use, provided the authors are cited when
+used in any research or commercial application.
+
+Source: https://sound.media.mit.edu/resources/KEMAR/diffuse.zip
+Source ZIP SHA256: a48e73137390626ef1e45d1de6a4d98530c6aa570e71b40f7c4442241ed5fa22
+Horizontal elevation 0, azimuth 0..180 in 5 degree steps, 128 taps at 44100 Hz.
+Binary: little-endian uint32 rate/count/taps, then interleaved PCM16 L/R responses.
+Negative azimuth mirrors ears. Resampling and equal-power gain occur at runtime.
