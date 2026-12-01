@@ -97,7 +97,7 @@ object KoreaderInstaller {
                 connectTimeout = 20_000
                 readTimeout = 45_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "MyTTS-Android")
+                setRequestProperty("User-Agent", "Skaz-Android")
             }
             val code = conn.responseCode
             if (code in 300..399) {
@@ -292,7 +292,7 @@ object KoreaderInstaller {
             connectTimeout = 15_000
             readTimeout = 20_000
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "MyTTS-Android")
+            setRequestProperty("User-Agent", "Skaz-Android")
         }
         try {
             val code = conn.responseCode

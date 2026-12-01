@@ -17,11 +17,11 @@ import rikka.shizuku.Shizuku
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** «Освобождать память для быстрой генерации»: когда NPU-модели не хватает памяти, MyTTS закрывает фоновые
+/** «Освобождать память для быстрой генерации»: когда NPU-модели не хватает памяти, Skaz закрывает фоновые
  * приложения (или, без Shizuku и root, просит закрыть их уведомлением). Начиная с Android 14 обычное приложение чужие процессы
  * закрывать не может, поэтому команда `am kill-all` идёт через Shizuku (права adb, без root) или через root.
  * `am kill-all` закрывает только то, что Android считает безопасным: кэшированные фоновые приложения. Приложение на
- * экране, музыка, читалка, всё с постоянным уведомлением и сама MyTTS остаются. Восстанавливать ничего не нужно:
+ * экране, музыка, читалка, всё с постоянным уведомлением и сама Skaz остаются. Восстанавливать ничего не нужно:
  * закрытые приложения запускаются заново, когда их открывают, их фоновые службы Android поднимает сам. */
 object MemoryRelief {
     private const val TAG = "MemoryRelief"
@@ -42,7 +42,7 @@ object MemoryRelief {
 
     fun enabled(context: Context) = prefs(context).getBoolean(KEY, false)
 
-    /** Shizuku запущен и уже разрешил MyTTS работать через него. */
+    /** Shizuku запущен и уже разрешил Skaz работать через него. */
     fun shizukuReady(): Boolean = runCatching {
         Shizuku.pingBinder() && !Shizuku.isPreV11() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
@@ -81,7 +81,7 @@ object MemoryRelief {
             Way.ROOT -> viaRoot()
             Way.MANUAL -> null
         }
-        if (out == null && way == Way.ROOT) lastError = "Root не дал доступ. Разрешите MyTTS root в Magisk, KernelSU или APatch и нажмите ещё раз."
+        if (out == null && way == Way.ROOT) lastError = "Root не дал доступ. Разрешите Skaz root в Magisk, KernelSU или APatch и нажмите ещё раз."
         if (out == null && way == Way.SHIZUKU) lastError = "Shizuku не ответил. Проверьте, что Shizuku запущен, и нажмите ещё раз."
         out?.let { record(context, it) }
         Log.i(TAG, "am kill-all via ${way.title}: ${if (out != null) "done, closed ${closed.size}" else "failed"}")
@@ -119,7 +119,7 @@ object MemoryRelief {
                 (if (names.size > 12) " и ещё ${names.size - 12}" else "") +
                 ". Они остались в «Недавних» и откроются с того же места; уведомления и фоновые службы Android вернёт сам."
             manager.notify(NOTIFICATION + 1, NotificationCompat.Builder(context, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle("MyTTS: звуки готовы")
+                .setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle("Skaz: звуки готовы")
                 .setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT).setAutoCancel(true).build())
         }
@@ -195,9 +195,9 @@ object MemoryRelief {
         val skip = PendingIntent.getBroadcast(context, 2, Intent(ACTION_SKIP).setClass(context, MemoryReliefReceiver::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val text = "$what: для NPU не хватает ~$shortMb МБ. Смахните ненужные приложения из «Недавних» — генерация подождёт " +
-            "минуту, иначе посчитает процессор (медленнее). Чтобы MyTTS закрывала их сама, установите Shizuku."
+            "минуту, иначе посчитает процессор (медленнее). Чтобы Skaz закрывала их сама, установите Shizuku."
         manager.notify(NOTIFICATION, NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_warning).setContentTitle("MyTTS: освободите память для NPU")
+            .setSmallIcon(android.R.drawable.stat_sys_warning).setContentTitle("Skaz: освободите память для NPU")
             .setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH).setTimeoutAfter(ASK_MS).setAutoCancel(true)
             .addAction(0, "Не ждать", skip).build())

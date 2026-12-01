@@ -36,7 +36,7 @@ class QuickReadActivity : ComponentActivity() {
             var minutes by remember { mutableStateOf("30") }
             val timerStatus by SleepTimer.status.collectAsState()
             Surface { Column(Modifier.heightIn(max = 600.dp).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Быстрое чтение · MyTTS", style = MaterialTheme.typography.titleLarge)
+                Text("Быстрое чтение · Skaz", style = MaterialTheme.typography.titleLarge)
                 SmartBookPanel()
                 OutlinedTextField(value = text.value, onValueChange = { text.value = it },
                     label = { Text("Текст или ссылка на статью") }, modifier = Modifier.fillMaxWidth(), maxLines = 5,
@@ -68,7 +68,7 @@ class QuickReadActivity : ComponentActivity() {
                     OutlinedTextField(value = minutes, onValueChange = { minutes = it.filter(Char::isDigit).take(3) },
                         label = { Text("Своё время, 1–720 минут") }, singleLine = true)
                     TextButton(enabled = (minutes.toIntOrNull() ?: 0) in 1..720, onClick = { SleepTimer.setMinutes(this@QuickReadActivity, minutes.toInt()) }) { Text("Задать время") }
-                    TextButton(onClick = { SleepTimer.setAtEnd(this@QuickReadActivity) }) { Text("До конца статьи / очереди MyTTS") }
+                    TextButton(onClick = { SleepTimer.setAtEnd(this@QuickReadActivity) }) { Text("До конца статьи / очереди Skaz") }
                     Text("В Moon+ Reader используйте время: конец книги не передаётся движку.", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { SleepTimer.cancel(this@QuickReadActivity) }) { Text("Выключить таймер") }
                 }
@@ -149,8 +149,8 @@ class QuickReadActivity : ComponentActivity() {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Спросить")
                 }
             })
-        if (current == null) Text(if (empty) "Книг пока нет: выберите папку с книгами в меню MyTTS → «Умная книга» или подготовьте книгу с галочкой «Умная книга»."
-            else "Книга ещё не узнана: MyTTS узнаёт её через пару абзацев чтения. Или выберите книгу и главу вручную.", style = MaterialTheme.typography.bodySmall)
+        if (current == null) Text(if (empty) "Книг пока нет: выберите папку с книгами в меню Skaz → «Умная книга» или подготовьте книгу с галочкой «Умная книга»."
+            else "Книга ещё не узнана: Skaz узнаёт её через пару абзацев чтения. Или выберите книгу и главу вручную.", style = MaterialTheme.typography.bodySmall)
         else Text(current.second, style = MaterialTheme.typography.bodySmall)
         if (!empty) TextButton(onClick = {
             choosing = !choosing; chosen = null
@@ -189,7 +189,7 @@ class QuickReadActivity : ComponentActivity() {
 
         if (confirmEnding) AlertDialog(onDismissRequest = { confirmEnding = false },
             title = { Text("Чем закончится книга") },
-            text = { Text("Это спойлер: MyTTS перескажет финал книги. Продолжить?") },
+            text = { Text("Это спойлер: Skaz перескажет финал книги. Продолжить?") },
             confirmButton = { TextButton(onClick = { confirmEnding = false; ask(com.brahmadeo.supertonic.tts.books.smart.SmartRecap.Kind.ENDING) }) { Text("Рассказать") } },
             dismissButton = { TextButton(onClick = { confirmEnding = false }) { Text("Отмена") } })
         if (state.running) {

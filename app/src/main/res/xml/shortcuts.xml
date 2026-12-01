@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- «Умная книга» on a long press of the MyTTS icon: the panel with «Ранее в книге» / «Эта глава» / «Чем закончится». -->
+<!-- «Умная книга» on a long press of the Skaz icon: the panel with «Ранее в книге» / «Эта глава» / «Чем закончится». -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:shortcutId="smart_book"

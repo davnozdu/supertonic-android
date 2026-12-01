@@ -103,11 +103,11 @@ object SleepTimer {
             main.postDelayed(expire, remaining)
             main.postDelayed(refreshStatus, minOf(remaining, 60_000))
             alarm.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, deadline, trigger)
-        } else state.value = "До конца текста / очереди MyTTS"
+        } else state.value = "До конца текста / очереди Skaz"
         if (android.os.Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
             NotificationChannel("sleep_timer", "Таймер сна", NotificationManager.IMPORTANCE_LOW))
         val builder = NotificationCompat.Builder(ctx, "sleep_timer")
-            .setSmallIcon(R.mipmap.ic_launcher).setContentTitle("Таймер сна · MyTTS")
+            .setSmallIcon(R.mipmap.ic_launcher).setContentTitle("Таймер сна · Skaz")
             .setContentText(state.value).setContentIntent(settingsIntent(ctx)).setOnlyAlertOnce(true)
             .addAction(android.R.drawable.ic_menu_recent_history, "Изменить таймер", settingsIntent(ctx))
         if (deadline > 0) builder.setWhen(System.currentTimeMillis() + (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))

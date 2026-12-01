@@ -33,7 +33,7 @@ internal object TeraTextPreparation {
 
     /** «Замена запятых» (azimutspb, TeraTTS-GUI; форк TeraTTS 1.7): паузу, отмеченную кавычками, Tera читает
      * естественнее запятой — «улыбнулся " " кивнул». Запятые и точки с запятой внутри фразы; одна в самом конце
-     * убирается (паузу после неё MyTTS добавляет тишиной). Тире к этому моменту уже стали запятыми. */
+     * убирается (паузу после неё Skaz добавляет тишиной). Тире к этому моменту уже стали запятыми. */
     fun commaQuotes(text: String): String {
         val body = text.trimEnd().trimEnd(',', ';')
         val out = StringBuilder(text.length + 8)

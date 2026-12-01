@@ -291,7 +291,7 @@ object FreesoundBank {
             // Сеть телефона отвечает медленнее, чем за 3–4 с: из-за жёстких таймаутов поиск падал и блокировал
             // следующие места на минуту, поэтому комнаты уходили в генерацию.
             connection.connectTimeout = 5000; connection.readTimeout = 12000
-            connection.setRequestProperty("User-Agent", "MyTTS/Freesound")
+            connection.setRequestProperty("User-Agent", "Skaz/Freesound")
             apiKey?.let { connection.setRequestProperty("Authorization", "Token $it") }
             val status = connection.responseCode
             if (status == 429) {

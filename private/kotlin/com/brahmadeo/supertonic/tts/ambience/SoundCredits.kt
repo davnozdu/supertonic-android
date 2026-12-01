@@ -63,7 +63,7 @@ object SoundCredits {
         }
     }
 
-    /** Clips made by Stable Audio (the app's generator or the MyTTS sound bank made with it). */
+    /** Clips made by Stable Audio (the app's generator or the Skaz sound bank made with it). */
     private fun generated() = JSONObject().put("origin", "generated")
         .put("title", "Stable Audio 3 (Stability AI)").put("license", "Stability AI Community License").put("author", "Powered by Stability AI")
 

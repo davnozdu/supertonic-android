@@ -50,7 +50,7 @@
    в публичный `main` и тег (deploy key `PUBLIC_DEPLOY_KEY` с правом записи).
 4. Публичный `release.yml` собирает, подписывает APK, прикладывает
    `SOURCES-<tag>.tar.gz` и создаёт черновик релиза. Опубликовать:
-   `gh release edit v5.0.7 -R davnozdu/supertonic-android --draft=false --latest --title "MyTTS 5.0.7"`.
+   `gh release edit v5.0.7 -R davnozdu/supertonic-android --draft=false --latest --title "Skaz 5.0.7"`.
 
 Проверка без публикации: Actions → «Publish release sources (public)» → Run workflow,
 `dry_run` = true.

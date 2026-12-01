@@ -40,7 +40,7 @@ object SoundBank {
     private var archives: List<Archive> = emptyList()
 
     fun dir(context: Context): File = File(context.filesDir, "sound-bank")
-    /** A clip of the MyTTS sound bank (made with Stable Audio): its credit is «generated». */
+    /** A clip of the Skaz sound bank (made with Stable Audio): its credit is «generated». */
     fun isBankFile(context: Context, file: File): Boolean =
         runCatching { file.canonicalPath.startsWith(dir(context).canonicalPath + File.separator) }.getOrDefault(false)
 

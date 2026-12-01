@@ -30,7 +30,7 @@ object BookArchive {
             return BookLibrary.import(context, file.readText())
         }
         ZipFile(file).use { zip ->
-            val entry = requireNotNull(zip.getEntry("book.json")) { "Это не файл подготовленной книги MyTTS" }
+            val entry = requireNotNull(zip.getEntry("book.json")) { "Это не файл подготовленной книги Skaz" }
             require(entry.size == -1L || entry.size in 1..BookPackage.MAX_BYTES) { "Файл подготовленной книги слишком велик" }
             val json = zip.getInputStream(entry).use { readLimitedBytes(it, BookPackage.MAX_BYTES.toLong()) }.toString(Charsets.UTF_8)
             val voiceBundle = org.json.JSONObject(json).optJSONObject("voice_bundle")

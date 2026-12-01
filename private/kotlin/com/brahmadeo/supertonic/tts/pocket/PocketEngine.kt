@@ -25,7 +25,7 @@ class PocketEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
         fun steps(context: Context) = context.getSharedPreferences("SupertonicPrefs", 0).getInt(STEPS, 1).let { if (it in setOf(1, 2, 4)) it else 1 }
             .let { chosen -> if (adaptive(context)) maxOf(1, chosen shr lighter) else chosen }
         /** «Облегчать синтез, если не успевает» (выкл.): на слабом телефоне, когда синтез фразы занимает больше 85 %
-         * её звучания три раза подряд, шаги качества временно делятся пополам (4 → 2 → 1) до перезапуска MyTTS.
+         * её звучания три раза подряд, шаги качества временно делятся пополам (4 → 2 → 1) до перезапуска Skaz.
          * Выбор пользователя в настройках не меняется. */
         const val ADAPTIVE = "shtorm_adaptive"
         fun adaptive(context: Context) = context.getSharedPreferences("SupertonicPrefs", 0).getBoolean(ADAPTIVE, false)

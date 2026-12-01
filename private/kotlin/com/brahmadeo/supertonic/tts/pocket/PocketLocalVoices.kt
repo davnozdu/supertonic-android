@@ -106,7 +106,7 @@ object PocketLocalVoices {
                         }
                     }
                 }
-                val index = JSONObject(requireNotNull(indexText) { "В архиве нет index.json — это не пак голосов MyTTS" })
+                val index = JSONObject(requireNotNull(indexText) { "В архиве нет index.json — это не пак голосов Skaz" })
                 val rows = index.optJSONArray("files") ?: JSONArray()
                 val merged = LinkedHashMap<String, JSONObject>()
                 all(ctx).forEach { m ->

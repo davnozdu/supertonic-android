@@ -113,7 +113,7 @@ class TtsQueueObserver(private val context: Context, private val delegate: IBind
                 data.enforceInterface("android.speech.tts.ITextToSpeechService")
                 val caller = data.readStrongBinder()
                 val text = if (data.readInt() != 0) TextUtils.CHAR_SEQUENCE_CREATOR.createFromParcel(data)?.toString() else null
-                // No reading notification: the app plays the file itself, MyTTS's pause would not reach it.
+                // No reading notification: the app plays the file itself, Skaz's pause would not reach it.
                 if (caller != null && text != null) {
                     com.brahmadeo.supertonic.tts.service.ForeignSpeech.note(getCallingUid())
                     if (LlmPreparation.directReader(context, caller, getCallingUid(), text, true)) LlmPreparation.cancel(caller)

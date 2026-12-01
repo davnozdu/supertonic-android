@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.MyTTS.QuickRead" parent="android:style/Theme.Material.Light.Dialog.NoActionBar">
+    <style name="Theme.Skaz.QuickRead" parent="android:style/Theme.Material.Light.Dialog.NoActionBar">
         <item name="android:windowMinWidthMajor">90%</item>
         <item name="android:windowMinWidthMinor">90%</item>
     </style>

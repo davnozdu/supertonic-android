@@ -159,7 +159,7 @@ object BookPreparation {
             ContextCompat.startForegroundService(ctx, Intent(ctx, BookPreparationService::class.java)
                 .apply { if (uri.scheme == "file") putExtra("queue_file", uri.path) else setData(uri) }.putExtra("thinking", source.thinking).putExtra("replies", replies).putExtra("replies_for", repliesFor).putExtra("smart", smart).putExtra("scenes", scenes).putExtra("text", text).putExtra("sounds", withSounds).putExtra("designed_voices", designedVoices))
         } catch (t: Exception) {
-            pendingSource = null; mutable.value = State(message = "Не удалось запустить фоновую подготовку; откройте MyTTS и повторите.")
+            pendingSource = null; mutable.value = State(message = "Не удалось запустить фоновую подготовку; откройте Skaz и повторите.")
             throw t
         }
         return true
@@ -406,7 +406,7 @@ object BookPreparation {
                             (sceneResult?.let { "Локации: ${it.index.locations.size}${if (it.failed > 0) " (не удалось разметить ${it.failed} абзацев${it.reason?.let { r -> " — $r" } ?: ""})" else ""}. " +
                                 (if (it.events > 0) "События: ${it.events} моментов, разных звуков ${it.kinds}${if (it.dropped > 0) ", отклонено ${it.dropped}" else ""}. " else "") +
                                 soundsNote } ?: "") +
-                            "Откройте исходную книгу в читалке — MyTTS узнает её по тексту.", bookId = id)
+                            "Откройте исходную книгу в читалке — Skaz узнает её по тексту.", bookId = id)
                     }
                 }
             } catch (p: CloudPause) {

@@ -34,7 +34,7 @@ class BookPreparationService : Service() {
         manager.createNotificationChannel(NotificationChannel("book_preparation", "Подготовка книг", NotificationManager.IMPORTANCE_LOW))
         startForeground(4207, notification(BookPreparation.State(true, "Подготовка книги")))
         if (wake?.isHeld != true) wake = (getSystemService(POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyTTS:BookPreparation").apply { acquire(90 * 60 * 1000L) }
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Skaz:BookPreparation").apply { acquire(90 * 60 * 1000L) }
         if (!keepAlive) { keepAlive = true; com.brahmadeo.supertonic.tts.utils.SilentKeepAlive.start() }
         if (observer == null) observer = scope.launch {
             BookPreparation.state.collect { state ->
@@ -56,7 +56,7 @@ class BookPreparationService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, BooksActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 0, Intent(this, BookPreparationService::class.java).setAction("stop"), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, "book_preparation").setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("MyTTS: подготовка книги").setContentText(state.stage)
+            .setContentTitle("Skaz: подготовка книги").setContentText(state.stage)
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .setProgress(state.total, state.done, state.total == 0)
             .addAction(android.R.drawable.ic_media_pause, "Остановить", stop).build()

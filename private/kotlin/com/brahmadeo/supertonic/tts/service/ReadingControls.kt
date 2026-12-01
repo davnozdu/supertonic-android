@@ -40,7 +40,7 @@ object ReadingControls {
         show(ctx)
     } }
     fun paragraph(ctx: Context, direction: Int) { main.post {
-        if (externalReading) android.widget.Toast.makeText(ctx, "Переходы по абзацам доступны для статей внутри MyTTS.", android.widget.Toast.LENGTH_SHORT).show()
+        if (externalReading) android.widget.Toast.makeText(ctx, "Переходы по абзацам доступны для статей внутри Skaz.", android.widget.Toast.LENGTH_SHORT).show()
         else listeners.values.toList().forEach { runCatching { it.paragraph(direction) } }
     } }
     fun pause(ctx: Context) = command(ctx, false)
@@ -82,7 +82,7 @@ object ReadingControls {
         fun command(action: String, id: Int) = PendingIntent.getBroadcast(ctx, id,
             Intent(ctx, ReadingControlReceiver::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         runCatching { manager.notify(5411, NotificationCompat.Builder(ctx, ReadingNotificationChannels.PANEL)
-            .setSmallIcon(R.mipmap.ic_launcher).setContentTitle("MyTTS · быстрое чтение")
+            .setSmallIcon(R.mipmap.ic_launcher).setContentTitle("Skaz · быстрое чтение")
             .setContentText(if (smartBook(ctx)) "Нажмите: умная книга · текст или ссылка · таймер сна" else "Текст или ссылка · управление чтением · таймер сна")
             .setContentIntent(panel(ctx)).setOnlyAlertOnce(true)
             // Android 14+ lets the user swipe away even an ongoing notification: it comes back (see ALWAYS_KEY).
@@ -93,7 +93,7 @@ object ReadingControls {
             // the panel with «Ранее в книге» / «Эта глава» / «Чем закончится» and the choice of a book on top.
             .apply { if (smartBook(ctx)) addAction(android.R.drawable.ic_menu_recent_history, "Умная книга", panel(ctx))
                 else addAction(android.R.drawable.ic_menu_edit, "Вставить", panel(ctx, true)) }
-            // After a pause the same slot resumes: Moon+ gets a media Play key, MyTTS's own reading resumes.
+            // After a pause the same slot resumes: Moon+ gets a media Play key, Skaz's own reading resumes.
             .apply { if (paused) addAction(android.R.drawable.ic_media_play, "Продолжить", command("play", 5415))
                 else addAction(android.R.drawable.ic_media_pause, "Пауза", command("pause", 5413)) }
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Стоп", command("stop", 5414)).build()) }

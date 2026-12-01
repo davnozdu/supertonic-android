@@ -34,8 +34,8 @@ class SleepTimerActivity : ComponentActivity() {
                 Button(enabled = (minutes.toIntOrNull() ?: 0) in 1..720, onClick = {
                     SleepTimer.setMinutes(this@SleepTimerActivity, minutes.toInt()); finish()
                 }) { Text("Включить по времени") }
-                OutlinedButton(onClick = { SleepTimer.setAtEnd(this@SleepTimerActivity); finish() }) { Text("До конца статьи / очереди MyTTS") }
-                Text("Этот режим относится к статьям и текстам внутри MyTTS. Moon+ Reader не сообщает движку конец книги; для чтения в нём выберите время.", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { SleepTimer.setAtEnd(this@SleepTimerActivity); finish() }) { Text("До конца статьи / очереди Skaz") }
+                Text("Этот режим относится к статьям и текстам внутри Skaz. Moon+ Reader не сообщает движку конец книги; для чтения в нём выберите время.", style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = { SleepTimer.cancel(this@SleepTimerActivity); finish() }) { Text("Выключить таймер") }
             } }
         } }

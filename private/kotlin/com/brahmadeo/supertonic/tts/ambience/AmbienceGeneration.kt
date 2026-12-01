@@ -258,7 +258,7 @@ class AmbienceGenerationService : Service() {
 
     private fun holdWake() {
         // Без подсчёта ссылок: повторный onStartCommand не должен оставлять снимок висеть до часа после работы.
-        if (wake == null) wake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyTTS:Ambience")
+        if (wake == null) wake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Skaz:Ambience")
             .apply { setReferenceCounted(false) }
         wake!!.acquire(60 * 60 * 1000L)
     }
@@ -268,7 +268,7 @@ class AmbienceGenerationService : Service() {
         val stop = PendingIntent.getService(this, 0, Intent(this, AmbienceGenerationService::class.java).setAction(AmbienceGeneration.ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, "ambience_generation").setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("MyTTS: фоновые звуки").setContentText(state.place.ifEmpty { "Подготовка генератора" })
+            .setContentTitle("Skaz: фоновые звуки").setContentText(state.place.ifEmpty { "Подготовка генератора" })
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .setProgress(state.total, state.done, state.total == 0)
             .addAction(android.R.drawable.ic_media_pause, "Остановить", stop).build()

@@ -52,9 +52,9 @@ object SmartPrompts {
         "так и скажи, не выдумывай. Ни слова о том, что будет дальше в книге. Если спрашивают о фразе или слове — объясни смысл, " +
         "контекст и устаревшие слова. $SPEECH"
 
-    /** The final answer is read aloud by MyTTS. Placed last: after a long text the model followed it only there.
+    /** The final answer is read aloud by Skaz. Placed last: after a long text the model followed it only there.
      * No stress marks: the model's marks were wrong on names (Ро́гожин, И́волгин) and stuck, since the dictionaries keep
-     * a given mark; MyTTS stresses the retelling itself, as it reads a book without an LLM (and a shorter answer is faster). */
+     * a given mark; Skaz stresses the retelling itself, as it reads a book without an LLM (and a shorter answer is faster). */
     private const val SPEECH = "Требования к ответу (он будет прочитан вслух синтезатором речи): связный текст без списков, " +
         "заголовков и разметки; знаки ударения не ставь; пиши букву ё; числа пиши словами. $JSON"
 

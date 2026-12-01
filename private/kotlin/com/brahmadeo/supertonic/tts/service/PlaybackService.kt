@@ -1042,7 +1042,7 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = attributionContext.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            ReadingNotificationChannels.create(manager, CHANNEL_ID, "supertonic_playback", "Чтение MyTTS")
+            ReadingNotificationChannels.create(manager, CHANNEL_ID, "supertonic_playback", "Чтение Skaz")
         }
     }
 

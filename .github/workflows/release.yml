@@ -186,7 +186,7 @@ jobs:
       - name: Corresponding source archive
         run: |
           [ "$(git ls-files 'private/kotlin/*.kt' | wc -l)" -gt 0 ] || { echo "snapshot has no private/kotlin" >&2; exit 1; }
-          git archive --format=tar.gz --prefix="MyTTS-${RELEASE_TAG}/" \
+          git archive --format=tar.gz --prefix="Skaz-${RELEASE_TAG}/" \
             -o "$RUNNER_TEMP/SOURCES-${RELEASE_TAG}.tar.gz" HEAD
           echo "kt files in private/kotlin: $(git ls-files 'private/kotlin/*.kt' | wc -l)"
           ls -la "$RUNNER_TEMP/SOURCES-${RELEASE_TAG}.tar.gz"

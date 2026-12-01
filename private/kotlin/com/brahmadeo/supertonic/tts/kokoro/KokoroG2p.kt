@@ -1,7 +1,7 @@
 package com.brahmadeo.supertonic.tts.kokoro
 
 /** Port of zaakirio/kokoro-ru ru_g2p.py (Apache-2.0), plus Misaki IPA mapping.
- * The common MyTTS preparation supplies stress. This frontend never restresses it. */
+ * The common Skaz preparation supplies stress. This frontend never restresses it. */
 internal object KokoroG2p {
     private const val vowels = "аеёиоуыэюя"
     private val words = Regex("[а-яё\u0301]+")

@@ -30,7 +30,7 @@ import kotlin.math.sqrt
 
 /** «Спросить о книге» by voice: a small window over the reader listens to the question (it stops by itself after a
  * pause in speech), GigaAM recognises it on the phone and the question goes to [SmartRecap.ask] like a typed one; the
- * answer comes where the retellings come (MyTTS's panel or KOReader's window). Extras from KOReader: «text» — its page,
+ * answer comes where the retellings come (Skaz's panel or KOReader's window). Extras from KOReader: «text» — its page,
  * «sentence» — the one read last. Nothing is recorded outside this window, the audio is kept only in memory. */
 class VoiceAskActivity : ComponentActivity() {
     private enum class Stage { NO_MODEL, PERMISSION, LISTENING, RECOGNISING, DONE, ERROR }
@@ -56,7 +56,7 @@ class VoiceAskActivity : ComponentActivity() {
                 when (stage) {
                     Stage.NO_MODEL -> {
                         Text("Для голосового вопроса нужна модель распознавания речи GigaAM-v3 (≈${GigaAm.SIZE_MB} МБ). " +
-                            "Скачайте её: MyTTS → «Умная книга» → «Голосовой ввод».")
+                            "Скачайте её: Skaz → «Умная книга» → «Голосовой ввод».")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { finish() }) { Text("Закрыть") }
                             Button(onClick = { startActivity(Intent(this@VoiceAskActivity, SmartBookActivity::class.java)); finish() }) { Text("Открыть настройки") }
@@ -90,7 +90,7 @@ class VoiceAskActivity : ComponentActivity() {
 
     private fun startFlow() {
         when {
-            !SmartRecap.questions(this) -> { stage = Stage.ERROR; message = "Вопросы о книге выключены: MyTTS → «Умная книга» → «Вопросы о книге»." }
+            !SmartRecap.questions(this) -> { stage = Stage.ERROR; message = "Вопросы о книге выключены: Skaz → «Умная книга» → «Вопросы о книге»." }
             !GigaAm.ready(this) -> stage = Stage.NO_MODEL
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> {
                 stage = Stage.PERMISSION; permission.launch(Manifest.permission.RECORD_AUDIO)

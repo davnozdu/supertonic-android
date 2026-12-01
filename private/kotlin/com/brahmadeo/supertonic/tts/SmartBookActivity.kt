@@ -24,7 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** «Умная книга»: the switch, the books folder (read without any LLM) and the books MyTTS can retell. */
+/** «Умная книга»: the switch, the books folder (read without any LLM) and the books Skaz can retell. */
 class SmartBookActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -69,10 +69,10 @@ class SmartBookActivity : ComponentActivity() {
                     Text("Умная книга", style = MaterialTheme.typography.headlineMedium)
                     Text("Напоминает, что было раньше: «Ранее в книге» — сюжет до места, где вы остановились, «Эта глава» — " +
                         "что случилось в текущей главе, «Чем закончится» — финал, если дочитывать не хочется. Кнопки — в панели " +
-                        "быстрого чтения (уведомление MyTTS). Читалка не сообщает, какая книга открыта: MyTTS узнаёт книгу и место " +
+                        "быстрого чтения (уведомление Skaz). Читалка не сообщает, какая книга открыта: Skaz узнаёт книгу и место " +
                         "по тексту, который она присылает на озвучку.", style = MaterialTheme.typography.bodyMedium)
                     Text("Всегда под рукой: плитка «Умная книга» в шторке быстрых настроек (шторка → карандаш → перетащите " +
-                        "плитку) и ярлык при долгом нажатии на иконку MyTTS.", style = MaterialTheme.typography.bodySmall)
+                        "плитку) и ярлык при долгом нажатии на иконку Skaz.", style = MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Умная книга", Modifier.weight(1f).padding(end = 12.dp))
                         Switch(enabled, { enabled = it; prefs.edit().putBoolean(SmartMatcher.PREF_ENABLED, it).apply() })
@@ -80,7 +80,7 @@ class SmartBookActivity : ComponentActivity() {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("Озвучивать пересказ сразу")
-                            Text("Голосом, выбранным в MyTTS. Иначе — только текст и кнопка «Прослушать».", style = MaterialTheme.typography.bodySmall)
+                            Text("Голосом, выбранным в Skaz. Иначе — только текст и кнопка «Прослушать».", style = MaterialTheme.typography.bodySmall)
                         }
                         Switch(speak, { speak = it; prefs.edit().putBoolean("smart_book_speak", it).apply() })
                     }
@@ -96,7 +96,7 @@ class SmartBookActivity : ComponentActivity() {
                     if (questions) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("Озвучивать ответ")
-                            Text("Голосом, выбранным в MyTTS. Иначе ответ только показывается.", style = MaterialTheme.typography.bodySmall)
+                            Text("Голосом, выбранным в Skaz. Иначе ответ только показывается.", style = MaterialTheme.typography.bodySmall)
                         }
                         Switch(answerSpeak, { answerSpeak = it; prefs.edit().putBoolean(com.brahmadeo.supertonic.tts.books.smart.SmartRecap.PREF_ANSWER_SPEAK, it).apply() })
                     }

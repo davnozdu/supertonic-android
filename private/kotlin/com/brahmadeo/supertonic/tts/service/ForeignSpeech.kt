@@ -8,9 +8,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 
-/** Speech of another app over a book (MacroDroid reading an SMS aloud through MyTTS while KOReader, Moon+ or Readest
+/** Speech of another app over a book (MacroDroid reading an SMS aloud through Skaz while KOReader, Moon+ or Readest
  * reads): the two voices together could not be understood. The reader is the app that keeps asking for speech; a
- * request of any other app while it reads is a message. For the message MyTTS holds the audio focus (transient), so
+ * request of any other app while it reads is a message. For the message Skaz holds the audio focus (transient), so
  * the reader pauses its book like for a call and goes on after it; the message is read at once by the dictionaries and
  * leaves the reading's state (its ahead audio, music, notification, LLM queue) alone. */
 object ForeignSpeech {
@@ -42,7 +42,7 @@ object ForeignSpeech {
         q.size >= READER_REQUESTS && q.last() - q.first() >= READER_SPAN_MS && now - q.last() <= READING_GAP_MS
     }.maxByOrNull { it.value.last() }?.key
 
-    /** True when [uid]'s request is a message over another app's reading (MyTTS itself never is). */
+    /** True when [uid]'s request is a message over another app's reading (Skaz itself never is). */
     fun foreign(context: Context, uid: Int): Boolean {
         if (uid == context.applicationInfo.uid) return false
         val reader = reader(SystemClock.elapsedRealtime()) ?: return false

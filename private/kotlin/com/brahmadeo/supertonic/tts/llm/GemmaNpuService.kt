@@ -8,7 +8,7 @@ import android.util.Log
 import java.io.File
 
 /** Gemma 4 on the Hexagon NPU in its own process (":gemma_npu"). ggml-hexagon aborts the whole process when
- * the DSP session fails ("dspqueue_read failed" after a DSP user-PD exception), which used to kill MyTTS
+ * the DSP session fails ("dspqueue_read failed" after a DSP user-PD exception), which used to kill Skaz
  * mid-book. Here it kills only this process; the reader keeps playing with the offline fallback and the
  * client restarts the service with a backoff. Its own process also gets its own DSP session, apart from
  * the QNN graphs of Kokoro/Tera; the HTP turn is still shared through [IHtpGate]. */

@@ -76,7 +76,7 @@ data class BookPackage(
         /** Strict: anything malformed is rejected as a whole, nothing partial reaches reading. */
         fun parse(json: String): BookPackage {
             val o = JSONObject(json)
-            require(o.optString("format") == "mytts-book") { "Это не файл подготовленной книги MyTTS" }
+            require(o.optString("format") == "mytts-book") { "Это не файл подготовленной книги Skaz" }
             // v2 добавила «prepared» — готовый текст книги; файлы v1 читаются как раньше, только без него.
             require(o.optInt("version") in 1..2) { "Неподдерживаемая версия файла: ${o.opt("version")}" }
             val fp = o.getJSONObject("fingerprint")

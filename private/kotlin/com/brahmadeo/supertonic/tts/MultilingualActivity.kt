@@ -18,7 +18,7 @@ import com.brahmadeo.supertonic.tts.ui.theme.SupertonicTheme
 import java.util.Locale
 
 /** «Мультиязычная озвучка»: the languages read by other Android TTS engines, each with its own engine. Shared by
- * every model and every reader (Moon+ by language, Readest through the one «MyTTS Мультиязычный» voice). */
+ * every model and every reader (Moon+ by language, Readest through the one «Skaz Мультиязычный» voice). */
 class MultilingualActivity : ComponentActivity() {
     /** Latin, Greek, Arabic… scripts: Cyrillic text always goes to the Russian model, so uk/bg are not offered. */
     private val offered = listOf("en", "cs", "de", "fr", "es", "it", "pl", "pt", "nl", "sk", "sl", "hr", "sv", "da", "fi",
@@ -46,7 +46,7 @@ class MultilingualActivity : ComponentActivity() {
                     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text("Мультиязычная озвучка", style = MaterialTheme.typography.headlineMedium)
-                        Text("Русский текст читает выбранная модель MyTTS, остальные языки — подключённые ниже движки Android TTS. Настройки общие для всех моделей и читалок.")
+                        Text("Русский текст читает выбранная модель Skaz, остальные языки — подключённые ниже движки Android TTS. Настройки общие для всех моделей и читалок.")
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Читать другие языки другими движками", Modifier.weight(1f).padding(end = 12.dp))
                             Switch(enabled, { enabled = it; prefs.edit().putBoolean("foreign_tts", it).apply(); ForeignTts.reset() })
@@ -73,7 +73,7 @@ class MultilingualActivity : ComponentActivity() {
                             style = MaterialTheme.typography.bodySmall)
                         if (engines.isEmpty()) Text("Других движков TTS на телефоне не найдено.", color = MaterialTheme.colorScheme.error)
                         HorizontalDivider()
-                        Text("Голоса MyTTS для Readest и KOReader, ожидание LLM в таких читалках — в пункте меню «Сторонние читалки».", style = MaterialTheme.typography.bodySmall)
+                        Text("Голоса Skaz для Readest и KOReader, ожидание LLM в таких читалках — в пункте меню «Сторонние читалки».", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

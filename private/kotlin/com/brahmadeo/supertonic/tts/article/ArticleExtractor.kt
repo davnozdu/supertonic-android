@@ -37,7 +37,7 @@ object ArticleExtractor {
             node.childNodes().forEach { pending.add(it to depth + 1) }
         }
         require(doc.selectFirst("#challenge-running, #cf-challenge-running, .cf-error-details") == null) {
-            "Сайт требует проверки в браузере. Скопируйте текст статьи и поделитесь им с MyTTS."
+            "Сайт требует проверки в браузере. Скопируйте текст статьи и поделитесь им с Skaz."
         }
         val wiki = doc.selectFirst(".mw-parser-output") ?: doc.selectFirst("#mw-content-text")
         if (wiki != null && (doc.body().hasClass("page-Заглавная_страница") || URI(url).path in listOf("", "/"))) {

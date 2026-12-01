@@ -6,7 +6,7 @@ import android.os.Build
 import android.os.StatFs
 import java.io.File
 
-/** «Проверить мой телефон»: чип, память, NPU и что из моделей MyTTS на нём работает хорошо, медленно или не влезет.
+/** «Проверить мой телефон»: чип, память, NPU и что из моделей Skaz на нём работает хорошо, медленно или не влезет.
  * Цифры моделей — замеры на телефоне (CPH2745, Snapdragon 8 Elite Gen 5, 16 ГБ): память процесса во время работы и
  * скорость; на слабых телефонах всё медленнее, поэтому пороги с запасом. Ничего не меняет без кнопки. */
 object DeviceCheck {
@@ -14,7 +14,7 @@ object DeviceCheck {
     enum class Npu(val title: String) {
         V81("есть — Hexagon V81 (Snapdragon 8 Elite Gen 5), поддерживается полностью"),
         V79("есть — Hexagon V79 (Snapdragon 8 Elite): голос и звуки на NPU, Gemma на NPU — нет"),
-        OTHER("у этого Snapdragon NPU другого поколения: MyTTS его не использует"),
+        OTHER("у этого Snapdragon NPU другого поколения: Skaz его не использует"),
         NONE("нет (или не Snapdragon): всё считает процессор")
     }
 
@@ -128,7 +128,7 @@ object DeviceCheck {
         val tips = ArrayList<String>()
         if (avail < 3) tips += "Сейчас свободно всего ${"%.1f".format(avail)} ГБ: закройте фоновые приложения перед подготовкой книги — иначе генерация уйдёт на процессор."
         if (storage < 3) tips += "На диске свободно ${"%.1f".format(storage)} ГБ: модели и звуки книг занимают 1–4 ГБ."
-        if (hasNpu) tips += "Для генерации звуков включите «Освобождать память для быстрой генерации» (нужен Shizuku или root) — MyTTS сама закроет фоновые приложения, когда NPU не хватает памяти."
+        if (hasNpu) tips += "Для генерации звуков включите «Освобождать память для быстрой генерации» (нужен Shizuku или root) — Skaz сама закроет фоновые приложения, когда NPU не хватает памяти."
         tips += "Пробу голоса и ударения проверяйте в обычном чтении: первый запуск модели всегда дольше (загрузка в память)."
         return Report(soc, n, ram, avail, swap, cores, maxGhz, Build.VERSION.RELEASE, storage, tier, items, current, tips)
     }
@@ -169,7 +169,7 @@ object DeviceCheck {
         if (hasNpu) {
             val way = MemoryRelief.way()
             if (way != MemoryRelief.Way.MANUAL) bool(MemoryRelief.KEY, true, "Освобождать память для быстрой генерации — включено (${way.title})", "")
-            else manual += "Установите Shizuku (или выдайте MyTTS root) — тогда MyTTS сможет сама освобождать память для NPU."
+            else manual += "Установите Shizuku (или выдайте Skaz root) — тогда Skaz сможет сама освобождать память для NPU."
         }
         val engine = llm.getString(com.brahmadeo.supertonic.tts.llm.LocalModelDownload.ENGINE_KEY, "gpu")
         val gemmaNpu = n == Npu.V81 && com.brahmadeo.supertonic.tts.llm.LocalModelDownload.ready(context, com.brahmadeo.supertonic.tts.llm.LocalModelDownload.HEXAGON)

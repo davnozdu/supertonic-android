@@ -9,7 +9,7 @@ import com.brahmadeo.supertonic.tts.llm.VoicePreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Reads a retelling aloud through MyTTS itself, with the voice and speed chosen in MyTTS. It goes as a trusted request
+/** Reads a retelling aloud through Skaz itself, with the voice and speed chosen in Skaz. It goes as a trusted request
  * of the app (like «Прослушать» of a voice): no LLM, no roles, no music; the engine stresses it with Silero alone. The
  * reader's place and queue are not touched. Owned by the app, not a screen: [SmartRecapService] keeps it going with the
  * panel closed and the screen off. A streamed retelling is read as it comes: [begin], [append] each finished piece,
@@ -94,7 +94,7 @@ object SmartSpeech {
         val tts = client ?: return
         val ctx = app ?: return
         if (!ready || paused) return
-        // The speed chosen in MyTTS, not the system TTS rate (a reader's, often 2–2.5×: the retelling raced).
+        // The speed chosen in Skaz, not the system TTS rate (a reader's, often 2–2.5×: the retelling raced).
         tts.setSpeechRate(ctx.getSharedPreferences("SupertonicPrefs", Context.MODE_PRIVATE).getFloat("speed", 1f).coerceIn(0.5f, 2.5f))
         while (queued < chunks.size) {
             val params = VoicePreview.params(ctx).apply { putBoolean(ctx.packageName + ".smart_recap", true) }

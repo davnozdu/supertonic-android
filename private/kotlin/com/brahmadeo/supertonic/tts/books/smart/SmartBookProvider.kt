@@ -9,7 +9,7 @@ import android.os.Looper
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** The KOReader plugin's view of a retelling, without opening MyTTS screens: ContentResolver.call(«state») gives what is
+/** The KOReader plugin's view of a retelling, without opening Skaz screens: ContentResolver.call(«state») gives what is
  * made and read now, and «pause» / «resume» / «stop» / «replay» control the speech. The plugin asks only while its
  * retelling window is open. A retelling is started by [SmartBookCommandActivity] (a foreground service needs it). */
 class SmartBookProvider : ContentProvider() {

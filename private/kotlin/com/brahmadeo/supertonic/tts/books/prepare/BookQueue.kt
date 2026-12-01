@@ -263,7 +263,7 @@ class BookResumeJob : JobService() {
             android.content.Intent(context, com.brahmadeo.supertonic.tts.BooksActivity::class.java),
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
         runCatching { manager.notify(4213, androidx.core.app.NotificationCompat.Builder(context, "book_resume")
-            .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("MyTTS: подготовка книги на паузе")
+            .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Skaz: подготовка книги на паузе")
             .setContentText("Облако снова может быть доступно — нажмите, чтобы продолжить").setContentIntent(open)
             .setAutoCancel(true).build()) }
     }

@@ -15,7 +15,7 @@ object ReadingNotificationChannels {
                     (Build.VERSION.SDK_INT >= 29 && old.hasUserSetImportance()))) old.importance
             else NotificationManager.IMPORTANCE_HIGH
         manager.createNotificationChannel(NotificationChannel(id, name, importance).apply {
-            description = "Управление чтением MyTTS, без звука и вибрации"
+            description = "Управление чтением Skaz, без звука и вибрации"
             setSound(null, null); enableVibration(false); setShowBadge(false)
         })
     }

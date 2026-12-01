@@ -1,6 +1,6 @@
 # Лицензии и сторонние компоненты
 
-MyTTS (пакет `com.davnozdu.supertonic.tts.fork`) распространяется по GNU General Public
+Skaz (пакет `com.davnozdu.supertonic.tts.fork`) распространяется по GNU General Public
 License v3 — полный текст в [LICENSE](LICENSE). Ниже перечислено, что внутри и на каких
 условиях, чтобы получатель сборки видел состав и мог проверить каждую часть отдельно.
 

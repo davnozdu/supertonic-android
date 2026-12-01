@@ -11,7 +11,7 @@ import com.brahmadeo.supertonic.tts.QuickReadActivity
  * on screen; the retelling is made and read by [SmartRecapService]. Nothing runs between such commands.
  * Extras: «text» — the current page, «path» — the book file, «kind» — BEFORE / PREVIOUS / CHAPTER / WHO / ENDING, or none
  * to only remember the place (a book closed or the reader put in the background); «question» (with «sentence», the one
- * heard last) — «Спросить о книге», answered also for a book MyTTS does not know, from the page. */
+ * heard last) — «Спросить о книге», answered also for a book Skaz does not know, from the page. */
 class SmartBookCommandActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,11 +35,11 @@ class SmartBookCommandActivity : Activity() {
             "stop" -> { SmartRecap.cancel(); return SmartSpeech.stop() }
             "replay" -> return SmartRecap.state.value.result?.let { SmartSpeech.speak(this, it) } ?: Unit
         }
-        if (!SmartMatcher.enabled(this)) return toast("«Умная книга» выключена в MyTTS.")
+        if (!SmartMatcher.enabled(this)) return toast("«Умная книга» выключена в Skaz.")
         val text = intent.getStringExtra("text").orEmpty().take(MAX_TEXT)
         val kind = intent.getStringExtra("kind")?.let { k -> SmartRecap.Kind.entries.firstOrNull { it.name == k } }
         val place = SmartMatcher.locate(this, text)
-        // The question by voice: MyTTS's listening window over the reader (it asks by itself once recognised).
+        // The question by voice: Skaz's listening window over the reader (it asks by itself once recognised).
         if (intent.getStringExtra("voice") == "1") {
             startActivity(Intent(this, com.brahmadeo.supertonic.tts.asr.VoiceAskActivity::class.java)
                 .putExtra("text", text).putExtra("sentence", intent.getStringExtra("sentence").orEmpty())
@@ -48,21 +48,21 @@ class SmartBookCommandActivity : Activity() {
         }
         val question = intent.getStringExtra("question")?.trim().orEmpty()
         if (question.isNotEmpty()) {
-            if (!SmartRecap.questions(this)) return toast("Вопросы о книге выключены: MyTTS → «Умная книга» → «Вопросы о книге».")
+            if (!SmartRecap.questions(this)) return toast("Вопросы о книге выключены: Skaz → «Умная книга» → «Вопросы о книге».")
             if (place != null) SmartMatcher.choose(this, place)
             val speak = SmartRecap.answerSpoken(this)
             SmartSpeech.stop()
             val last = intent.getStringExtra("sentence").orEmpty().ifBlank { SmartMatcher.lastHeard }
             if (SmartRecap.ask(this, question, place, text, last)) SmartRecapService.follow(this, speak)
-            if (intent.getStringExtra("window") != "1") toast("MyTTS: ${SmartRecap.Kind.ASK.title}…")
+            if (intent.getStringExtra("window") != "1") toast("Skaz: ${SmartRecap.Kind.ASK.title}…")
             return
         }
         if (place == null) {
             // Maybe a book just put into the folder: the next command will find it.
             SmartFolder.scanForUnknown(this)
             if (kind != null) toast(if (SmartFolder.folder(this) == null)
-                "MyTTS не знает эту книгу: выберите папку с книгами в меню MyTTS → «Умная книга»."
-                else "MyTTS не нашёл эту книгу в папке «Умной книги». Если она там, повторите через минуту.")
+                "Skaz не знает эту книгу: выберите папку с книгами в меню Skaz → «Умная книга»."
+                else "Skaz не нашёл эту книгу в папке «Умной книги». Если она там, повторите через минуту.")
             return
         }
         SmartMatcher.choose(this, place)
@@ -71,11 +71,11 @@ class SmartBookCommandActivity : Activity() {
         SmartSpeech.stop()
         SmartRecap.start(this, kind, place)
         SmartRecapService.follow(this, speak)
-        // The plugin draws its own window with the text and the controls («window»); otherwise MyTTS's panel shows the text
+        // The plugin draws its own window with the text and the controls («window»); otherwise Skaz's panel shows the text
         // when it is not read aloud.
         if (intent.getStringExtra("window") == "1") return
         if (!speak) startActivity(Intent(this, QuickReadActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        else toast("MyTTS: ${kind.title}…")
+        else toast("Skaz: ${kind.title}…")
     }
 
     private fun toast(message: String) { Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show() }

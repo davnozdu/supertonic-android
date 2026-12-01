@@ -43,7 +43,7 @@ object GlinerModel {
                 connectTimeout = 20_000
                 readTimeout = 60_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "MyTTS")
+                setRequestProperty("User-Agent", "Skaz")
                 // resume a broken download instead of starting the 1.1 GB again
                 val have = if (part.exists()) part.length() else 0L
                 if (have > 0) setRequestProperty("Range", "bytes=$have-")

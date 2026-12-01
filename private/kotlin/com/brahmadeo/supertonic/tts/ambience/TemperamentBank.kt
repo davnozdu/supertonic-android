@@ -280,7 +280,7 @@ internal object TemperamentBank {
             connectTimeout = 15_000
             readTimeout = 25_000
             setRequestProperty("Authorization", "Token $apiKey")
-            setRequestProperty("User-Agent", "MyTTS-Android")
+            setRequestProperty("User-Agent", "Skaz-Android")
         }
         try {
             if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
@@ -316,7 +316,7 @@ internal object TemperamentBank {
                     connectTimeout = 20_000
                     readTimeout = 60_000
                     instanceFollowRedirects = false
-                    setRequestProperty("User-Agent", "MyTTS-Android")
+                    setRequestProperty("User-Agent", "Skaz-Android")
                 }
                 val code = conn.responseCode
                 if (code in 300..399) {
@@ -382,7 +382,7 @@ internal object TemperamentBank {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 45_000
-            setRequestProperty("User-Agent", "MyTTS-Android")
+            setRequestProperty("User-Agent", "Skaz-Android")
         }
         try {
             if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")

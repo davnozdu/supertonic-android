@@ -205,7 +205,7 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
     /** Voices are ours by name; the default check parses the name as a locale tag, which ours are not. */
     override fun onIsValidVoiceName(voiceName: String?): Int = onLoadVoice(voiceName)
 
-    /** «MyTTS Мультиголос» / «MyTTS Один голос»: any ready Russian model; other languages only when connected. */
+    /** «Skaz Мультиголос» / «Skaz Один голос»: any ready Russian model; other languages only when connected. */
     private fun multilingualReady() = AssetManager.isRussianModel(this) && AssetManager.isReady(this)
 
     override fun onGetVoices(): List<Voice> {
@@ -217,7 +217,7 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         // One PackageManager query, not one per advertised locale.
         val foreign = if (russian) com.brahmadeo.supertonic.tts.foreign.ForeignTts.connected(this) else emptyList()
 
-        // «MyTTS Мультиголос» and «MyTTS Один голос», first among the Russian voices (Readest takes the first of the
+        // «Skaz Мультиголос» and «Skaz Один голос», first among the Russian voices (Readest takes the first of the
         // book's language), also without other languages: readers that set a voice choose one or several voices here.
         if (russian) listOf(com.brahmadeo.supertonic.tts.foreign.MultilingualVoice.NAME, com.brahmadeo.supertonic.tts.foreign.MultilingualVoice.SINGLE).forEach {
             voicesList.add(Voice(it, Locale.forLanguageTag("ru"), Voice.QUALITY_VERY_HIGH, Voice.LATENCY_NORMAL, false, setOf()))
@@ -342,7 +342,7 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         val unusualSpaces=com.brahmadeo.supertonic.tts.utils.BookTextSpacing.unusualSpaceCount(rawText)
         if(unusualSpaces>0) Log.i("SupertonicTTS","Book typography separators=$unusualSpaces; word boundaries preserved")
         val effectiveSpeed = (request.speechRate / 100.0f).coerceIn(0.5f, 2.5f)
-        // KOReader's plugin reads ahead through MyTTS: its audio must be made with this voice and rate to be found.
+        // KOReader's plugin reads ahead through Skaz: its audio must be made with this voice and rate to be found.
         if (!voicePreview && request.callerUid == com.brahmadeo.supertonic.tts.llm.KoreaderAhead.readerUid)
             com.brahmadeo.supertonic.tts.llm.KoreaderAhead.observe(request.voiceName, effectiveSpeed)
         // «Стереосцена»: персонажи диалога чуть разнесены; звук кэшируется моно и разводится по каналам при выдаче.
@@ -360,7 +360,7 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         }
         val prefs = attributionContext.getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
 
-        // «Мультиязычный» reads like a reader without a voice: the voice chosen in MyTTS, the book's voices.
+        // «Мультиязычный» reads like a reader without a voice: the voice chosen in Skaz, the book's voices.
         val voiceFile = if (requestedVoice != null && requestedVoice.contains("-supertonic-") &&
             !com.brahmadeo.supertonic.tts.foreign.MultilingualVoice.matches(requestedVoice)) {
             val fileName = requestedVoice.substringAfter("-supertonic-")

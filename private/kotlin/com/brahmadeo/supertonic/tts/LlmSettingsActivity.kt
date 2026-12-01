@@ -171,7 +171,7 @@ class LlmSettingsActivity : ComponentActivity() {
                         }
                         if (section == Section.MODELS) {
                         Text("Очередь серверов", style = MaterialTheme.typography.titleLarge)
-                        Text("Первый пункт — основной. Если он не ответил, MyTTS пробует резерв 1, потом резерв 2, затем " +
+                        Text("Первый пункт — основной. Если он не ответил, Skaz пробует резерв 1, потом резерв 2, затем " +
                             "остальные настроенные серверы, затем Gemma 4 и в конце обычную обработку словарями. " +
                             "Пустые пункты и серверы без модели или ключа пропускаются, поэтому можно заполнить только один пункт.",
                             style = MaterialTheme.typography.bodySmall)
@@ -251,11 +251,11 @@ class LlmSettingsActivity : ComponentActivity() {
                         }
                         Toggle("Размышление в APInex (медленнее)", config.apinexThinking) { config = config.copy(apinexThinking = it); save() }
                         Text("Бесплатные модели (free/…) работают хуже, чем DeepSeek через Ollama или официальный API: на проверке " +
-                            "«Идиота» они почти не ставили ударения (их ставят словари MyTTS) и путали детали сюжета; free/glm-5.3-flash " +
+                            "«Идиота» они почти не ставили ударения (их ставят словари Skaz) и путали детали сюжета; free/glm-5.3-flash " +
                             "ставит ударения, но часто неверные. Ответ за 3 с.", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error)
                         Text("Шлюз-посредник: текст уходит APInex, а от него — поставщику модели; их политика хранения данных не опубликована. " +
-                            "Лимит запросов в минуту (бесплатный план — 15) MyTTS берёт из API APInex и сам выдерживает интервал. Для пересказа " +
+                            "Лимит запросов в минуту (бесплатный план — 15) Skaz берёт из API APInex и сам выдерживает интервал. Для пересказа " +
                             "«Умной книги» этого хватает с запасом; при постоянной подготовке текста во время чтения часть абзацев может пойти по словарям. " +
                             "Ключ хранится зашифрованным в Android Keystore.", style = MaterialTheme.typography.bodySmall)
                         HorizontalDivider()
@@ -288,7 +288,7 @@ class LlmSettingsActivity : ComponentActivity() {
                             "но качество бесплатных моделей не гарантировано.", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error)
                         Text("Шлюз-посредник: текст уходит TokenHarbor, а от него — поставщику модели. Бесплатный аккаунт — 60 запросов в минуту, " +
-                            "MyTTS столько не отправляет. Ключ хранится зашифрованным в Android Keystore.", style = MaterialTheme.typography.bodySmall)
+                            "Skaz столько не отправляет. Ключ хранится зашифрованным в Android Keystore.", style = MaterialTheme.typography.bodySmall)
                         HorizontalDivider()
                         Text("Gemini", style = MaterialTheme.typography.titleLarge)
                         OutlinedTextField(config.geminiKey, { config = config.copy(geminiKey = it) }, label = { Text("Ключ Gemini API") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -350,7 +350,7 @@ class LlmSettingsActivity : ComponentActivity() {
                             Text(if (promptsOpen) "Скрыть свои инструкции для модели" else "Свои инструкции для модели")
                         }
                         if (promptsOpen) {
-                            Text("Здесь лежат системные инструкции, которые MyTTS отправляет модели. Каждую можно заменить своим текстом; " +
+                            Text("Здесь лежат системные инструкции, которые Skaz отправляет модели. Каждую можно заменить своим текстом; " +
                                 "пустое поле или «Вернуть исходный» возвращают встроенную. Правила формата ответа (JSON, нумерация) менять " +
                                 "можно, но при другом формате приложение не примет ответ и перейдёт на резервный путь.",
                                 style = MaterialTheme.typography.bodySmall)
@@ -895,10 +895,10 @@ class LlmSettingsActivity : ComponentActivity() {
                         }
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("KOReader + плагин Audiobook (MyTTS)", style = MaterialTheme.typography.titleSmall)
+                                Text("KOReader + плагин Audiobook (Skaz)", style = MaterialTheme.typography.titleSmall)
                                 Text(
                                     if (koreaderInstalled) "KOReader установлен. Нажмите, чтобы установить или обновить плагин audiobook.koplugin из последнего релиза."
-                                    else "Одной кнопкой скачает последний релиз KOReader и плагин audiobook.koplugin (с поддержкой MyTTS, 3D и автопаузы).",
+                                    else "Одной кнопкой скачает последний релиз KOReader и плагин audiobook.koplugin (с поддержкой Skaz, 3D и автопаузы).",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 Button(
@@ -1004,16 +1004,16 @@ class LlmSettingsActivity : ComponentActivity() {
                         Text("Moon+ Reader и другие читалки, которые задают только язык, получают мультиязычную озвучку сами.")
                         var panelAlways by remember { mutableStateOf(pausePrefs.getBoolean(com.brahmadeo.supertonic.tts.service.ReadingControls.ALWAYS_KEY, true)) }
                         Toggle("Уведомление с управлением всегда", panelAlways) { panelAlways = it; option(com.brahmadeo.supertonic.tts.service.ReadingControls.ALWAYS_KEY, it) }
-                        Text("Смахнутое уведомление «MyTTS · быстрое чтение» сразу появляется снова: управление чтением и «Умная книга» " +
+                        Text("Смахнутое уведомление «Skaz · быстрое чтение» сразу появляется снова: управление чтением и «Умная книга» " +
                             "всегда под рукой. Батарею не тратит.", style = MaterialTheme.typography.bodySmall)
                         var direct by remember { mutableStateOf(pausePrefs.getBoolean(LlmPreparation.DIRECT_KEY, true)) }
                         Toggle("Не ждать LLM в читалках без очереди", direct) { direct = it; option(LlmPreparation.DIRECT_KEY, it) }
                         Text("Readest и KOReader отдают текст по одному предложению и присылают следующее только после окончания предыдущего, поэтому подготовить его заранее нельзя. Включено: такие предложения читаются сразу, без пауз: ударения и ё ставят словари (по настройкам «Ударения и буква ё»), голоса по ролям определяются по ремаркам («— ответила она», «— сказал Рогожин») и персонажам подготовленной книги. Выключено: каждое предложение ждёт LLM (лучше ударения и пунктуация, но пауза 0,5–1,5 с). Moon+ ставит текст в очередь и всегда готовится через LLM.",
                             style = MaterialTheme.typography.bodySmall)
-                        Text("Readest, KOReader и читалки с выбором голоса: в списке русских голосов MyTTS есть «${com.brahmadeo.supertonic.tts.foreign.MultilingualVoice.NAME}» — голос, выбранный в MyTTS, с голосами книги и персонажей, — и «${com.brahmadeo.supertonic.tts.foreign.MultilingualVoice.SINGLE}» — только выбранный голос, без голосов персонажей. Остальные языки оба читают движками из пункта «Мультиязычная озвучка», если они подключены. В Readest «${com.brahmadeo.supertonic.tts.foreign.MultilingualVoice.NAME}» первый и выбирается по умолчанию.")
+                        Text("Readest, KOReader и читалки с выбором голоса: в списке русских голосов Skaz есть «${com.brahmadeo.supertonic.tts.foreign.MultilingualVoice.NAME}» — голос, выбранный в Skaz, с голосами книги и персонажей, — и «${com.brahmadeo.supertonic.tts.foreign.MultilingualVoice.SINGLE}» — только выбранный голос, без голосов персонажей. Остальные языки оба читают движками из пункта «Мультиязычная озвучка», если они подключены. В Readest «${com.brahmadeo.supertonic.tts.foreign.MultilingualVoice.NAME}» первый и выбирается по умолчанию.")
                         OutlinedButton(onClick = { runCatching { startActivity(android.content.Intent("com.android.settings.TTS_SETTINGS")) } },
                             modifier = Modifier.fillMaxWidth()) { Text("Настройки синтеза речи Android") }
-                        Text("Readest использует движок по умолчанию: выберите там MyTTS.", style = MaterialTheme.typography.bodySmall)
+                        Text("Readest использует движок по умолчанию: выберите там Skaz.", style = MaterialTheme.typography.bodySmall)
                         }
                         if (section != Section.LLM) {
                             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())

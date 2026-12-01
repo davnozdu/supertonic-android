@@ -88,7 +88,7 @@ private fun ShtormQuality() {
             prefs.edit().putBoolean(com.brahmadeo.supertonic.tts.pocket.PocketEngine.ADAPTIVE, it).apply() })
     }
     Text("Для слабых телефонов: если синтез трижды подряд почти не успевает за чтением, качество временно снижается " +
-        "(4 → 2 → 1 шаг) до перезапуска MyTTS. Выбранное качество в настройках не меняется.", style = MaterialTheme.typography.bodySmall)
+        "(4 → 2 → 1 шаг) до перезапуска Skaz. Выбранное качество в настройках не меняется.", style = MaterialTheme.typography.bodySmall)
 }
 
 /** Shtorm «8 бит»: главный граф int8 (76 МБ вместо 302) — быстрее; на слух почти не отличается (форк TeraTTS 1.10). */

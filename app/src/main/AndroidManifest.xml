@@ -17,7 +17,7 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
-        <!-- KOReader's audiobook plugin talks to MyTTS (queue reading, «Умная книга»): MyTTS must be able to name its uid. -->
+        <!-- KOReader's audiobook plugin talks to Skaz (queue reading, «Умная книга»): Skaz must be able to name its uid. -->
         <package android:name="org.koreader.launcher" />
         <package android:name="org.koreader.launcher.fdroid" />
     </queries>
@@ -48,15 +48,15 @@
         <activity android:name=".SleepTimerActivity" android:exported="false" android:label="Таймер сна" />
         <activity android:name=".BooksActivity" android:exported="false" android:label="Книги с голосами персонажей" />
         <activity android:name=".SmartBookActivity" android:exported="false" android:label="Умная книга" />
-        <activity android:name=".QuickReadActivity" android:exported="false" android:theme="@style/Theme.MyTTS.QuickRead" />
+        <activity android:name=".QuickReadActivity" android:exported="false" android:theme="@style/Theme.Skaz.QuickRead" />
         <activity android:name=".books.smart.ReaderReturnActivity" android:exported="false" android:excludeFromRecents="true"
             android:noHistory="true" android:taskAffinity="" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <activity android:name=".asr.VoiceAskActivity" android:exported="false" android:theme="@style/Theme.MyTTS.QuickRead"
+        <activity android:name=".asr.VoiceAskActivity" android:exported="false" android:theme="@style/Theme.Skaz.QuickRead"
             android:excludeFromRecents="true" android:taskAffinity="" />
         <receiver android:name=".service.SleepTimerReceiver" android:exported="false" />
         <receiver android:name=".service.ReadingControlReceiver" android:exported="false" />
         <receiver android:name=".utils.MemoryRelief$MemoryReliefReceiver" android:exported="false" />
-        <!-- Shizuku передаёт MyTTS свой binder через этот провайдер. -->
+        <!-- Shizuku передаёт Skaz свой binder через этот провайдер. -->
         <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku"
             android:multiprocess="false" android:enabled="true" android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />

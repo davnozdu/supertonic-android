@@ -34,7 +34,7 @@ class SoundGenService : Service() {
         }
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)
             else @Suppress("DEPRECATION") Notification.Builder(this)
-        val notification = builder.setContentTitle("MyTTS · генерация звуков")
+        val notification = builder.setContentTitle("Skaz · генерация звуков")
             .setContentText("Идёт расчёт, экран можно гасить")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setOngoing(true).setOnlyAlertOnce(true).build()
@@ -45,7 +45,7 @@ class SoundGenService : Service() {
         // пауза длилась две минуты). Wake lock не даёт уснуть: работа идёт с той же скоростью, что и при экране.
         // Дольше двух часов проба не идёт; при бесконечной подготовке его обновляет AmbienceGenerationService.
         if (wake?.isHeld != true) wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyTTS:Sounds").apply {
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Skaz:Sounds").apply {
                 // Генерация базы идёт часами и без компьютера: снимок на 12 ч; обычная проба — 2 ч.
                 acquire((if (intent.getBooleanExtra("ambienceBankJob", false)) 12L else 2L) * 60 * 60 * 1000L) }
         if (job?.isAlive == true) {

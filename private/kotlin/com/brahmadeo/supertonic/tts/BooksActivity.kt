@@ -184,7 +184,7 @@ class BooksActivity : ComponentActivity() {
                             message = try {
                                 val title = withContext(Dispatchers.IO) { import(uri) }
                                 reload()
-                                "Книга «$title» добавлена. Откройте её в читалке — MyTTS узнает её по тексту."
+                                "Книга «$title» добавлена. Откройте её в читалке — Skaz узнает её по тексту."
                             } catch (t: Exception) { "Не удалось загрузить файл: ${t.message.orEmpty()}" }
                             busy = false
                         }
@@ -198,7 +198,7 @@ class BooksActivity : ComponentActivity() {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Подготовить книгу", style = MaterialTheme.typography.titleLarge)
                                 Text("EPUB · FB2 · FB2.ZIP", style = MaterialTheme.typography.bodySmall)
-                                Text("Выберите EPUB или FB2 — MyTTS найдёт персонажей и подготовит файл голосов для чтения.")
+                                Text("Выберите EPUB или FB2 — Skaz найдёт персонажей и подготовит файл голосов для чтения.")
                                 if (sourceLabel.isNotBlank()) Text(sourceLabel, style = MaterialTheme.typography.bodySmall)
                                 TextButton(enabled = !preparation.running, onClick = { startActivity(LlmSettingsActivity.intent(this@BooksActivity, LlmSettingsActivity.Section.MODELS)) }) {
                                     Text("Настройки LLM")
@@ -348,7 +348,7 @@ class BooksActivity : ComponentActivity() {
                         }
                         Text("Файл подготовленной книги (.mytts-book) — обычный ZIP: персонажи с именами и полом по разделам, " +
                             "отпечатки предложений, исходный EPUB/FB2 и звуки локаций; текст для «Умной книги» — если она включена. Им можно делиться. " +
-                            "Во время чтения в любой читалке MyTTS узнаёт книгу и раздел по тексту и включает набор персонажей.")
+                            "Во время чтения в любой читалке Skaz узнаёт книгу и раздел по тексту и включает набор персонажей.")
                         val reading by androidx.compose.runtime.produceState(initialValue = "Сейчас читаемая книга не узнана", position, books) {
                             value = position?.let { p ->
                                 withContext(Dispatchers.IO) {
@@ -745,15 +745,15 @@ internal fun MemoryNote(context: android.content.Context) {
             style = MaterialTheme.typography.bodySmall)
         Text(when (way) {
             com.brahmadeo.supertonic.tts.utils.MemoryRelief.Way.SHIZUKU ->
-                "Нажмите «Освободить память» — MyTTS через Shizuku закроет фоновые приложения."
+                "Нажмите «Освободить память» — Skaz через Shizuku закроет фоновые приложения."
             com.brahmadeo.supertonic.tts.utils.MemoryRelief.Way.ROOT ->
-                "Нажмите «Освободить память» — MyTTS через root закроет фоновые приложения. В первый раз Magisk спросит доступ — " +
-                    "разрешите MyTTS; в KernelSU или APatch заранее выдайте MyTTS доступ root в их приложении."
+                "Нажмите «Освободить память» — Skaz через root закроет фоновые приложения. В первый раз Magisk спросит доступ — " +
+                    "разрешите Skaz; в KernelSU или APatch заранее выдайте Skaz доступ root в их приложении."
             com.brahmadeo.supertonic.tts.utils.MemoryRelief.Way.MANUAL ->
                 "Смахните ненужные приложения из «Недавних» и нажмите «Проверить снова». Чтобы это делалось одной кнопкой, " +
-                    "установите Shizuku или выдайте MyTTS root (в Magisk, KernelSU или APatch)."
+                    "установите Shizuku или выдайте Skaz root (в Magisk, KernelSU или APatch)."
         } + " Закрываются только фоновые: открытое приложение, музыка и всё с постоянным уведомлением остаются. Закрытые " +
-            "останутся в «Недавних» и откроются с того же места; после генерации MyTTS покажет их список.",
+            "останутся в «Недавних» и откроются с того же места; после генерации Skaz покажет их список.",
             style = MaterialTheme.typography.bodySmall)
         if (result.isNotEmpty()) Text(result, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

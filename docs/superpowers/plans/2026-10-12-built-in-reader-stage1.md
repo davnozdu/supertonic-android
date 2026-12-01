@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** В MyTTS появляется своя читалка: импорт EPUB / FB2 / FB2.ZIP / MOBI / AZW3 / CBZ, библиотека, чтение с листанием, оглавлением, прогрессом, местом чтения и настройками вида — на движке foliate-js в WebView.
+**Goal:** В Skaz появляется своя читалка: импорт EPUB / FB2 / FB2.ZIP / MOBI / AZW3 / CBZ, библиотека, чтение с листанием, оглавлением, прогрессом, местом чтения и настройками вида — на движке foliate-js в WebView.
 
 **Architecture:** foliate-js (MIT, закреплённый коммит) лежит в `assets/reader/foliate/`; наша страница `reader.html` + `reader-bridge.js` создаёт `<foliate-view>`. WebView грузит всё с `https://appassets.androidplatform.net` через `WebViewAssetLoader` (ресурсы и файл книги), сеть запрещена. JS ↔ Kotlin: `WebViewCompat.addWebMessageListener` (только наш origin) и `evaluateJavascript`. Книги и место чтения — SQLite `files/reader.db`, файлы — `files/library/<sha256>.<ext>`. Интерфейс — Compose.
 
@@ -18,7 +18,7 @@
 - foliate-js — только файлы из списка задачи 1, без `pdf.js`/`vendor/pdfjs` (PDF не в первой версии); `LICENSE` и коммит рядом.
 - WebView: JavaScript только для `appassets.androidplatform.net`; любой другой адрес — ответ 403; `allowFileAccess=false`, `allowContentAccess=false`.
 - Импорт: файл ≤ 100 МБ; формат определяется по содержимому, не по расширению.
-- Moon+ / Readest и движок MyTTS не меняются.
+- Moon+ / Readest и движок Skaz не меняются.
 - Версия: следующая бета `5.0.4-beta16`, `versionCode` +1 (сейчас 190).
 
 **Вне этапа 1** (следующие планы): озвучка в читалке и связь с `.mytts-book` (этап 2), поиск по книге, обложки, общий экран «Книги» для читаемых и подготовленных книг, книги со звуком (этап 3).
@@ -309,7 +309,7 @@ data class ReaderAppearance(
 
 **Interfaces:**
 - Consumes: `assets/reader/foliate/view.js` (задача 1): `<foliate-view>`, `view.open(url)`, `view.init({lastLocation, showTextStart})`, `view.goTo`, `view.goToFraction`, `view.goLeft/goRight`, событие `relocate`, `view.renderer.setStyles(css)`, атрибуты рендера `flow`, `margin`.
-- Produces (JS → Kotlin): `MyTTS.postMessage(JSON.stringify({type, value}))`, типы: `ready` (`""`), `book` (`{title, author, toc:[{label, href, depth}]}`), `relocate` (`{cfi, fraction, section, page, pages}`), `tap` (`"menu"`), `error` (строка).
+- Produces (JS → Kotlin): `Skaz.postMessage(JSON.stringify({type, value}))`, типы: `ready` (`""`), `book` (`{title, author, toc:[{label, href, depth}]}`), `relocate` (`{cfi, fraction, section, page, pages}`), `tap` (`"menu"`), `error` (строка).
 - Produces (Kotlin → JS): `reader.open(url, cfi, appearanceJson)`, `reader.goTo(target)`, `reader.goToFraction(f)`, `reader.prev()`, `reader.next()`, `reader.setAppearance(json)`.
 
 - [ ] **Step 1: node-тест чистых функций**
@@ -362,7 +362,7 @@ test('tap zones: edges turn pages, centre opens the menu', () => {
 - [ ] **Step 3: `reader-core.js`**
 
 ```js
-// Pure helpers of the MyTTS reader page (no DOM; tested with node --test tools/reader/).
+// Pure helpers of the Skaz reader page (no DOM; tested with node --test tools/reader/).
 export const THEMES = {
   light: { bg: '#ffffff', fg: '#1b1b1b', link: '#2a5db0' },
   sepia: { bg: '#f4ecd8', fg: '#3b2f1e', link: '#6b4b1f' },
@@ -408,11 +408,11 @@ export const tapZone = (x, width) => x < width * 0.3 ? 'prev' : x > width * 0.7 
 - [ ] **Step 5: `reader-bridge.js` и `reader.html`**
 
 ```js
-// Connects <foliate-view> to the app: Kotlin calls window.reader.*, the page answers through MyTTS.postMessage.
+// Connects <foliate-view> to the app: Kotlin calls window.reader.*, the page answers through Skaz.postMessage.
 import './foliate/view.js'
 import { THEMES, flattenToc, metaText, authorText, appearanceCss, relocateMessage, tapZone } from './reader-core.js'
 
-const send = (type, value = '') => globalThis.MyTTS?.postMessage(JSON.stringify({ type, value }))
+const send = (type, value = '') => globalThis.Skaz?.postMessage(JSON.stringify({ type, value }))
 let view = null
 let appearance = {}
 
@@ -686,7 +686,7 @@ object ReaderWeb {
                 override fun onConsoleMessage(m: ConsoleMessage): Boolean { Log.i("ReaderJS", "${m.message()} @${m.lineNumber()}"); return true }
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-                WebViewCompat.addWebMessageListener(this, "MyTTS", setOf(ORIGIN)) { _, message, _, _, _ ->
+                WebViewCompat.addWebMessageListener(this, "Skaz", setOf(ORIGIN)) { _, message, _, _, _ ->
                     val o = runCatching { JSONObject(message.data ?: "") }.getOrNull() ?: return@addWebMessageListener
                     val type = o.optString("type").takeIf { it in setOf("ready", "book", "relocate", "tap", "error") } ?: return@addWebMessageListener
                     val value = o.opt("value")?.toString().orEmpty()
@@ -1015,9 +1015,9 @@ class ReaderLibraryActivity : ComponentActivity() {
 
 - [ ] **Step 2: Версия и описание** — `versionCode 191`, `versionName "5.0.4-beta16"`; в начало `.github/release-notes.md`:
 ```markdown
-# MyTTS 5.0.4 Beta 16
+# Skaz 5.0.4 Beta 16
 
-Бета. Устанавливается поверх предыдущей MyTTS с сохранением моделей и настроек.
+Бета. Устанавливается поверх предыдущей Skaz с сохранением моделей и настроек.
 
 - **Своя читалка (этап 1).** Пункт меню «Читалка»: добавьте EPUB, FB2, FB2.ZIP, MOBI, AZW3 или CBZ (или откройте файл «Открыть с помощью»). Листание касанием краёв, панели — касанием середины, оглавление, прогресс, размер шрифта, интервал, поля, темы, страницы или прокрутка; место чтения запоминается. Движок — foliate-js (как в Readest). Озвучка внутри читалки — следующий этап; Moon+ и Readest работают как раньше.
 ```

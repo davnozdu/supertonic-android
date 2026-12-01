@@ -201,7 +201,7 @@ object AmbienceModel {
             manager.createNotificationChannel(android.app.NotificationChannel("ambience_memory", "Память для NPU",
                 android.app.NotificationManager.IMPORTANCE_DEFAULT))
             manager.notify(4214, androidx.core.app.NotificationCompat.Builder(context, "ambience_memory")
-                .setSmallIcon(android.R.drawable.stat_sys_warning).setContentTitle("MyTTS: мало памяти для NPU")
+                .setSmallIcon(android.R.drawable.stat_sys_warning).setContentTitle("Skaz: мало памяти для NPU")
                 .setContentText(text).setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(text))
                 .setAutoCancel(true).build())
         }

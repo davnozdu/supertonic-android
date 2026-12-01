@@ -1,6 +1,6 @@
 package com.brahmadeo.supertonic.tts.llm
 
-/** How a reader app hands text over. Moon+ adds utterances behind the current one (QUEUE_ADD), so MyTTS prepares them
+/** How a reader app hands text over. Moon+ adds utterances behind the current one (QUEUE_ADD), so Skaz prepares them
  * ahead; Readest sends one sentence at a time with QUEUE_FLUSH after the previous one ends, so every sentence would
  * wait for the cloud LLM (~0.5-1.5 s of silence). Keyed by the app's UID: Readest reconnects after idle. */
 internal class ReaderQueueStyle {

@@ -303,7 +303,7 @@ class BackgroundMusicActivity : ComponentActivity() {
                         Text("Файл сохраняется в приложении и доступен без интернета.",style=MaterialTheme.typography.bodySmall)
                         HorizontalDivider()
                         Text("Фоновые звуки локаций · эксперимент",style=MaterialTheme.typography.titleLarge)
-                        Text("Для книг, подготовленных в MyTTS с локациями: звук места действия по ходу чтения — поезд, кафе, улица, лес. " +
+                        Text("Для книг, подготовленных в Skaz с локациями: звук места действия по ходу чтения — поезд, кафе, улица, лес. " +
                             "Звуки создаются на телефоне один раз для каждой локации книги и хранятся в её файле. В сценах с локацией играет её звук, " +
                             "а там, где сцены нет (рассуждения автора, нераспознанные места), — фоновая музыка, если она включена. " +
                             "Одновременно они не звучат, переход плавный.",style=MaterialTheme.typography.bodySmall)
@@ -702,18 +702,18 @@ class BackgroundMusicActivity : ComponentActivity() {
                                 }
                                 Text("Модели на NPU нужно 3–6,5 ГБ свободной памяти. Если её не хватает, а переключатель выключен, клип " +
                                     "считает процессор: в 5–10 раз медленнее (средняя модель — около 27 с на клип вместо 2–3 с), " +
-                                    "зато фоновые приложения не трогаются. Включён — MyTTS закрывает фоновые приложения (как смахнуть их " +
+                                    "зато фоновые приложения не трогаются. Включён — Skaz закрывает фоновые приложения (как смахнуть их " +
                                     "из «Недавних»): открытое приложение, музыка, читалка и всё с постоянным уведомлением остаются, " +
                                     "закрытые откроются снова, когда понадобятся. " + when (reliefWay) {
                                         com.brahmadeo.supertonic.tts.utils.MemoryRelief.Way.SHIZUKU -> "Закрывает через Shizuku."
                                         com.brahmadeo.supertonic.tts.utils.MemoryRelief.Way.ROOT -> "Закрывает через root."
-                                        com.brahmadeo.supertonic.tts.utils.MemoryRelief.Way.MANUAL -> "Нет Shizuku и root: MyTTS попросит " +
+                                        com.brahmadeo.supertonic.tts.utils.MemoryRelief.Way.MANUAL -> "Нет Shizuku и root: Skaz попросит " +
                                             "уведомлением закрыть приложения самому и подождёт минуту. Чтобы закрывала сама, установите Shizuku."
                                     },style=MaterialTheme.typography.bodySmall)
                                 if (shizukuAsk) Button(onClick={
                                     com.brahmadeo.supertonic.tts.utils.MemoryRelief.requestShizuku()
                                     shizukuAsk=false
-                                }) { Text("Разрешить MyTTS работать через Shizuku") }
+                                }) { Text("Разрешить Skaz работать через Shizuku") }
                             }
                             if (ambienceNpu) {
                                 Text("Подготовка NPU (компиляция графов, один раз)",style=MaterialTheme.typography.titleMedium)
