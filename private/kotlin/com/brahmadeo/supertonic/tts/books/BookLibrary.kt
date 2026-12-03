@@ -91,12 +91,14 @@ object BookLibrary {
         val db = db(context)
         // The text saved with this book («Умная книга») goes with it; a copy from the books folder stays.
         contentSha(context, id)?.let { sha ->
+            runCatching { com.brahmadeo.supertonic.tts.books.cloud.CloudLayerCache.of(context).retainAfterRemoval(sha) }
             BookFiles.remove(context, sha) // its book file and location sounds
             val smart = com.brahmadeo.supertonic.tts.books.smart.SmartLibrary
             if (smart.book(context, sha)?.source == smart.PREPARED) { smart.remove(context, sha); com.brahmadeo.supertonic.tts.books.smart.SmartMatcher.forget(context, sha) }
         }
         db.beginTransaction()
         try { removeLocked(db, id); db.setTransactionSuccessful() } finally { db.endTransaction() }
+        com.brahmadeo.supertonic.tts.books.cloud.CloudLibrarySettings.forgetBook(context, id)
     }
 
     private fun removeLocked(db: SQLiteDatabase, id: Long) {
@@ -115,6 +117,9 @@ object BookLibrary {
      * voices chosen for the book are stored under it (BookVoices), not under the row id. */
     fun contentSha(context: Context, id: Long): String? = shas[id] ?: db(context).rawQuery("SELECT content_sha FROM books WHERE id=?",
         arrayOf(id.toString())).use { if (it.moveToFirst()) it.getString(0) else null }?.also { shas[id] = it }
+    fun fileSha(context: Context, id: Long): String? = db(context).rawQuery("SELECT file_sha FROM books WHERE id=?",
+        arrayOf(id.toString())).use { if (it.moveToFirst()) it.getString(0) else null }
+
     /** Every book: row id -> content_sha256. */
     fun contentShas(context: Context): Map<Long, String> = db(context).rawQuery("SELECT id, content_sha FROM books", null).use { c ->
         generateSequence { if (c.moveToNext()) c.getLong(0) to c.getString(1) else null }.toMap()

@@ -24,6 +24,9 @@ import com.brahmadeo.supertonic.tts.books.BookVoices
 import com.brahmadeo.supertonic.tts.books.BookVoiceRef
 import com.brahmadeo.supertonic.tts.books.BookVoiceCatalog
 import com.brahmadeo.supertonic.tts.books.prepare.BookPreparation
+import com.brahmadeo.supertonic.tts.books.cloud.CloudBookSync
+import com.brahmadeo.supertonic.tts.books.cloud.CloudLibrarySettings
+import com.brahmadeo.supertonic.tts.books.cloud.CloudLibraryClient
 import com.brahmadeo.supertonic.tts.llm.VoicePreview
 import com.brahmadeo.supertonic.tts.llm.VoiceRole
 import com.brahmadeo.supertonic.tts.ui.VoiceRoleChoice
@@ -62,6 +65,8 @@ class BooksActivity : ComponentActivity() {
                         kotlinx.coroutines.delay(1000)
                     }
                 }
+                var cloudEnabled by remember { mutableStateOf(CloudLibrarySettings.enabled(this@BooksActivity)) }
+                var cloudMessage by remember { mutableStateOf("") }
                 val prepPrefs = remember { getSharedPreferences("book_preparation", MODE_PRIVATE) }
                 var designedVoices by remember { mutableStateOf(prepPrefs.getBoolean("designed_voices", true)) }
                 var packDownloadMessage by remember { mutableStateOf("") }
@@ -143,6 +148,20 @@ class BooksActivity : ComponentActivity() {
                 var pendingUri by remember { mutableStateOf<Uri?>(null) }
                 var pendingSource by remember { mutableStateOf<BookPreparation.Source?>(null) }
                 suspend fun reload() { books = withContext(Dispatchers.IO) { BookLibrary.list(this@BooksActivity) } }
+                LaunchedEffect(cloudEnabled, preparation.running) {
+                    if (cloudEnabled && !preparation.running) {
+                        do {
+                            cloudMessage = withContext(Dispatchers.IO) {
+                                runCatching { CloudBookSync.backfill(this@BooksActivity) }
+                                    .getOrElse { "Синхронизация пока недоступна. Skaz попробует позже." }
+                            }
+                            reload()
+                            val retry = CloudLibraryClient.backoffRemainingMs()
+                            if (retry !in 1..60_000 || !cloudEnabled || preparation.running) break
+                            kotlinx.coroutines.delay(retry + 1000)
+                        } while (cloudEnabled && !preparation.running)
+                    } else if (!cloudEnabled) cloudMessage = ""
+                }
                 LaunchedEffect(preparation.bookId) { reload() }
                 LaunchedEffect(Unit) {
                     sourceLabel = withContext(Dispatchers.IO) { runCatching { BookPreparation.source(this@BooksActivity).label }
@@ -161,7 +180,9 @@ class BooksActivity : ComponentActivity() {
                     onDismissRequest = { pendingUri = null; pendingSource = null },
                     title = { Text("Подготовить книгу") },
                     text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("${pendingSource!!.label}\n\nВ облако уйдёт список кандидатов с короткими примерами, а не вся книга. " +
+                        if (pendingSource!!.provider == "library") {
+                            Text("Skaz проверит общую базу. Если разметка есть, для этой книги можно воспользоваться ею без ключа LLM.")
+                        } else Text("${pendingSource!!.label}\n\nВ облако уйдёт список кандидатов с короткими примерами, а не вся книга. " +
                         "Режим размышления ${if (pendingSource!!.thinking) "включён" else "выключен"}. " +
                         (if (repliesOn) "Затем реплики будут размечены по голосам (абзацы с речью уходят в облако). " else "") +
                         (if (smartOn) "Умная книга: текст каждого раздела уйдёт в облако для краткого содержания, текст книги сохранится в файле. " else "") +
@@ -197,6 +218,16 @@ class BooksActivity : ComponentActivity() {
                         ElevatedCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Подготовить книгу", style = MaterialTheme.typography.titleLarge)
+                                BookToggle("Использовать и улучшать облачную базу", cloudEnabled) {
+                                    CloudLibrarySettings.setEnabled(this@BooksActivity, it)
+                                    cloudEnabled = it
+                                }
+                                Text("Включая этот тумблер, вы соглашаетесь участвовать в обмене метаданными с сообществом Skaz. " +
+                                    "Без рабочего ключа платной облачной LLM Skaz скачивает готовую разметку. С рабочим ключом он также " +
+                                    "делится разметкой и проверяет варианты на телефоне. Проверка ключа может расходовать токены. " +
+                                    "Исходный текст и аудио в базу не отправляются.",
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (cloudMessage.isNotBlank()) Text(cloudMessage, style = MaterialTheme.typography.bodySmall)
                                 Text("EPUB · FB2 · FB2.ZIP", style = MaterialTheme.typography.bodySmall)
                                 Text("Выберите EPUB или FB2 — Skaz найдёт персонажей и подготовит файл голосов для чтения.")
                                 if (sourceLabel.isNotBlank()) Text(sourceLabel, style = MaterialTheme.typography.bodySmall)

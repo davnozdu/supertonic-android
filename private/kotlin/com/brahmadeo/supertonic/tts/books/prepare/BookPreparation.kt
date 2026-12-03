@@ -10,6 +10,11 @@ import com.brahmadeo.supertonic.tts.books.BookFiles
 import com.brahmadeo.supertonic.tts.books.BookMatcher
 import com.brahmadeo.supertonic.tts.books.BookPackage
 import com.brahmadeo.supertonic.tts.books.BookVoices
+import com.brahmadeo.supertonic.tts.books.cloud.CloudBookSync
+import com.brahmadeo.supertonic.tts.books.cloud.CloudBookCodec
+import com.brahmadeo.supertonic.tts.books.cloud.CloudContributionAccess
+import com.brahmadeo.supertonic.tts.books.cloud.CloudLayerCache
+import com.brahmadeo.supertonic.tts.books.cloud.CloudLibrarySettings
 import com.brahmadeo.supertonic.tts.llm.LlmConfig
 import com.brahmadeo.supertonic.tts.llm.LlmMode
 import com.brahmadeo.supertonic.tts.llm.LlmProviders
@@ -107,7 +112,7 @@ object BookPreparation {
                                        internal val provider: String = if (gemini) "gemini" else "ollama",
                                        /** Вся цепочка облаков (основной → резерв): отказ одного не срывает подготовку. */
                                        internal val providers: List<String> = listOf(if (gemini) "gemini" else "ollama")) {
-        val label: String get() = if (provider == "tokenharbor") "TokenHarbor · ${config.tokenharborModel}" else if (provider == "apinex") "APInex · ${config.apinexModel}" else if (provider == "deepseek") "DeepSeek · ${config.deepseekModel}" else if (gemini) "Gemini · ${config.geminiModel}" else "Ollama · ${config.ollamaModel}"
+        val label: String get() = if (provider == "library") "Общая база Skaz" else if (provider == "tokenharbor") "TokenHarbor · ${config.tokenharborModel}" else if (provider == "apinex") "APInex · ${config.apinexModel}" else if (provider == "deepseek") "DeepSeek · ${config.deepseekModel}" else if (gemini) "Gemini · ${config.geminiModel}" else "Ollama · ${config.ollamaModel}"
         fun withThinking(enabled: Boolean) = Source(config.withCloudThinking(enabled), gemini, provider, providers)
         val thinking get() = if (provider == "tokenharbor") config.tokenharborThinking else if (provider == "apinex") config.apinexThinking else if (provider == "deepseek") config.deepseekThinking else if (gemini) config.geminiThinking else config.ollamaThinking
         override fun toString() = label // Never render LlmConfig (it contains credentials).
@@ -134,6 +139,8 @@ object BookPreparation {
         // Gemma and «off» still prepare books with a cloud: the first one set up, in the AUTO order.
         val order = if (c.mode in listOf(LlmMode.OFF, LlmMode.LOCAL)) c.copy(mode = LlmMode.AUTO).cloudOrder() else c.cloudOrder()
         val chain = order.filter { available[it] == true }.ifEmpty { order }
+        if (CloudLibrarySettings.enabled(ctx) && !CloudContributionAccess.configured(c))
+            return Source(c, false, "library", emptyList())
         val provider = chain.firstOrNull()
         require(provider != null) { "Настройте облако в настройках LLM: Ollama, Gemini, DeepSeek, APInex, TokenHarbor или свой сервер" }
         return Source(c.withCloudThinking(true), provider == "gemini", provider, chain)
@@ -170,7 +177,7 @@ object BookPreparation {
                                        scenes: Boolean = false, text: Boolean = false, withSounds: Boolean = true, designedVoices: Boolean = false) {
         if (job != null) return
         val ctx = context.applicationContext
-        val source = pendingSource ?: try { source(ctx).withThinking(thinking) } catch (_: Exception) {
+        var source = pendingSource ?: try { source(ctx).withThinking(thinking) } catch (_: Exception) {
             mutable.value = State(message = "Проверьте настройки LLM и выберите книгу снова.")
             ctx.stopService(Intent(ctx, BookPreparationService::class.java)); return
         }
@@ -202,6 +209,24 @@ object BookPreparation {
                     effortHint = null
                     val morph = com.brahmadeo.supertonic.tts.local.LocalRussianAssets.openTable(ctx, "book_morph_ru.tsv").useLines { BookMorph.load(it) }
                     val plan = BookPreparationPlan.create(epub, names, morph, { stage -> mutable.value = mutable.value.copy(stage = stage) }, cancel::check)
+                    val cloudKey = if (CloudLibrarySettings.enabled(ctx) && repliesFor < 0) CloudBookCodec.fingerprint(plan) else null
+                    val llmConfigured = cloudKey != null && CloudContributionAccess.configured(source.config)
+                    val localLayers = cloudKey?.let { runCatching { CloudLayerCache.of(ctx).load(it) }.getOrNull() }
+                    fun restoreLocal(libraryOnly: Boolean): String? = localLayers?.let {
+                        runCatching { CloudBookSync.restore(plan, it, replies, scenes, text, smart, libraryOnly) }.getOrNull()
+                    }
+                    val preferredLocal = restoreLocal(!llmConfigured)
+                    val lookup = if (cloudKey != null && preferredLocal == null) {
+                        mutable.value = mutable.value.copy(stage = "Поиск готовой разметки в Skaz Cloud")
+                        runCatching { CloudBookSync.lookup(ctx, cloudKey) }.getOrNull()
+                    } else null
+                    cancel.check()
+                    val verified = if (llmConfigured && (preferredLocal == null || designedVoices || (scenes && withSounds))) {
+                        mutable.value = mutable.value.copy(stage = "Проверка доступа к облачной LLM")
+                        CloudContributionAccess.provider(source.config, cancel)
+                    } else null
+                    val libraryOnly = cloudKey != null && verified == null
+                    if (verified != null) source = Source(source.config, verified == "gemini", verified, listOf(verified))
                     // Cache identity: the book, provider/model and thinking. Every request is cached by its own prompt.
                     // No credentials in it.
                     val identity = "book-prep-v2\n${plan.fileSha}\n${source.gemini}\n${source.config.ollamaEndpoint}\n${source.label}\n${source.thinking}"
@@ -210,6 +235,47 @@ object BookPreparation {
                     folder.setLastModified(System.currentTimeMillis())
                     if (repliesFor >= 0) {
                         markExisting(ctx, plan, repliesFor, folder, source, cancel, startedAt)
+                        return@run
+                    }
+                    if (cloudKey != null) {
+                        val localResult = preferredLocal ?: if (libraryOnly && llmConfigured) restoreLocal(true) else null
+                        val cached = localResult ?: lookup?.let {
+                            mutable.value = mutable.value.copy(stage = "Загрузка готовой разметки из Skaz Cloud")
+                            runCatching { CloudBookSync.online(ctx, plan, it, replies, scenes, text, smart, libraryOnly) }.getOrNull()
+                        }
+                        cancel.check()
+                        if (cached != null) {
+                            val ready = if (designedVoices && !libraryOnly) {
+                                com.brahmadeo.supertonic.tts.pocket.PocketDesignedVoices.ensure(ctx) { stage, progress ->
+                                    cancel.check(); mutable.value = mutable.value.copy(stage = stage, done = (progress * 100).toInt(), total = 100)
+                                }
+                                JSONObject(cached).put("voice_pack", com.brahmadeo.supertonic.tts.pocket.PocketDesignedVoices.PACK).toString()
+                            } else cached
+                            val pkg = BookPackage.parse(ready)
+                            runCatching { epub.inputStream().use {
+                                BookFiles.saveSource(ctx, pkg.contentSha256, sourceName(ctx, uri, epub), it, EpubBook.MAX_BYTES)
+                            } }.onFailure { report(ctx, it) }
+                            val soundsNote = if (scenes && withSounds && !libraryOnly) {
+                                mutable.value = mutable.value.copy(stage = "Фоновые звуки из готовой разметки")
+                                com.brahmadeo.supertonic.tts.ambience.AmbienceBook.sync(ctx, pkg.contentSha256, pkg.scenes)
+                                generateSounds(ctx, pkg, cancel, startedAt)
+                            } else ""
+                            synchronized(this@BookPreparation) {
+                                cancel.check()
+                                val id = BookLibrary.import(ctx, ready)
+                                CloudLibrarySettings.rememberFingerprint(ctx, id, plan.fileSha, cloudKey)
+                                BookLibrary.export(ctx, id)?.let { CloudLibrarySettings.rememberDownload(ctx, id, it) }
+                                if (localResult == null) CloudLibrarySettings.checked(ctx, id, !libraryOnly)
+                                if (designedVoices && !libraryOnly) BookVoices.setPackEnabled(ctx, id, true)
+                                BookMatcher.forgetAll(); BookVoices.clear(); SpeechPreparationCache.clear()
+                                val origin = if (localResult == null) "общей базы Skaz" else "локального кэша Skaz"
+                                mutable.value = State(message = "Книга «${plan.title}»: разметка загружена из $origin. $soundsNote", bookId = id)
+                            }
+                            return@run
+                        }
+                    }
+                    if (libraryOnly) {
+                        mutable.value = State(message = "Готовой разметки нет или общая база недоступна. Для подготовки и обмена нужен рабочий ключ платной облачной LLM.")
                         return@run
                     }
                     val total = plan.requests.size
@@ -392,12 +458,13 @@ object BookPreparation {
                     sounds = null
                     // Cancellation and committing the completed package are one critical section.
                     // Once committed, the UI reports success even if Stop was tapped at that instant.
-                    synchronized(this@BookPreparation) {
+                    val completed = synchronized(this@BookPreparation) {
                         cancel.check()
                         val id = BookLibrary.import(ctx, json)
+                        if (cloudKey != null) CloudLibrarySettings.rememberFingerprint(ctx, id, plan.fileSha, cloudKey)
                         if (designedVoices) BookVoices.setPackEnabled(ctx, id, true)
                         BookMatcher.forgetAll(); BookVoices.clear(); SpeechPreparationCache.clear()
-                        mutable.value = State(message = "Книга «${plan.title}» (${if (plan.collection) "сборник" else "роман"}): персонажей $characters, " +
+                        State(message = "Книга «${plan.title}» (${if (plan.collection) "сборник" else "роман"}): персонажей $characters, " +
                             (entitiesFound?.let { "найдено на устройстве имён ${it.persons.size}, мест ${it.places.size} (${it.ms / 1000} с); " } ?: "") +
                             "разделов ${plan.sections.size}, в «прочих» ${casts.flatten().sumOf { it.other.size }}. " +
                             (if (pipeline.notes.isNotEmpty()) pipeline.notes.joinToString("; ", postfix = ". ") else "") +
@@ -408,6 +475,13 @@ object BookPreparation {
                                 soundsNote } ?: "") +
                             "Откройте исходную книгу в читалке — Skaz узнает её по тексту.", bookId = id)
                     }
+                    val sent = if (CloudLibrarySettings.enabled(ctx)) {
+                        mutable.value = mutable.value.copy(stage = "Обмен разметкой с Skaz Cloud")
+                        runCatching { CloudBookSync.publish(ctx, plan, json, lookup, cancel::check) }
+                            .onFailure { Log.i("SkazCloud", "Синхронизация отложена: ${it.javaClass.simpleName}") }.getOrNull()
+                    } else null
+                    if (sent != null) completed.bookId?.let { CloudLibrarySettings.checked(ctx, it, true) }
+                    mutable.value = if (sent == null) completed else completed.copy(message = completed.message + " Разметка отправлена в Skaz Cloud.")
                 }
             } catch (p: CloudPause) {
                 // Звукам облако не нужно: даём им доделаться, а не обрываем вместе с паузой LLM.

@@ -260,6 +260,15 @@ object LlmProviders {
         }
         return out.toList()
     }
+    internal fun deepSeekHasFunds(config: LlmConfig, cancellation: CloudCancellation?): Boolean {
+        val account = http(DeepSeekApi.ENDPOINT + "/user/balance", config.deepseekKey,
+            deadlineMs = 5000, cancellation = cancellation)
+        val balances = account.optJSONArray("balance_infos") ?: return false
+        return account.optBoolean("is_available") && (0 until balances.length()).any { i ->
+            (balances.getJSONObject(i).optString("topped_up_balance").toDoubleOrNull() ?: 0.0) > 0.0
+        }
+    }
+
     internal fun cloudRequest(c: LlmConfig, prompt: String, system: String, responseSchema: JSONObject, gemini: Boolean,
                               tokens: Int = 6000, deadlineMs: Long = 12000, cancellation: CloudCancellation? = null,
                               provider: String = if (gemini) "gemini" else "ollama", temperature: Double = 0.0,

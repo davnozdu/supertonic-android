@@ -11,10 +11,13 @@ configurations {
     onnxRuntime
 }
 
+def privateArm64Only = providers.gradleProperty("skazTestArm64").orElse("false").get().toBoolean()
+def shippedAbis = privateArm64Only ? ["arm64-v8a"] : ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"]
+
 cargo {
     module = "../rust"
     libname = "supertonic_tts"
-    targets = ["arm64", "arm", "x86", "x86_64"]
+    targets = privateArm64Only ? ["arm64"] : ["arm64", "arm", "x86", "x86_64"]
     profile = "release"
     pythonCommand = "python"
 
@@ -121,14 +124,14 @@ android {
         applicationId "com.davnozdu.supertonic.tts.fork"
         minSdk 24
         targetSdk 36
-        versionCode 647
-        versionName "5.0.7"
+        versionCode 659
+        versionName "5.0.8"
         // The app is Russian whatever the system language: the default strings are Russian and the
         // older partial es/fr/ko/pt translations stay out of the APK (they mixed with Russian text).
         resourceConfigurations += ["ru"]
 
-        ndk {
-            abiFilters "arm64-v8a", "armeabi-v7a", "x86", "x86_64"
+        if (!privateArm64Only) {
+            ndk { abiFilters(*shippedAbis) }
         }
     }
 
@@ -144,8 +147,8 @@ android {
         abi {
             enable true
             reset()
-            include "arm64-v8a", "armeabi-v7a", "x86", "x86_64"
-            universalApk true
+            include(*shippedAbis)
+            universalApk !privateArm64Only
         }
     }
 

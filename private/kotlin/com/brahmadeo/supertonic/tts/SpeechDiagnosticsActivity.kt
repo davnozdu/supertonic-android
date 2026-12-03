@@ -74,6 +74,14 @@ class SpeechDiagnosticsActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
+                if (intent.getBooleanExtra("skazCloudProbe", false)) {
+                    try {
+                        com.brahmadeo.supertonic.tts.books.cloud.CloudBookSync.probe()
+                    } catch (e: Exception) {
+                        Log.e("SkazCloudProbe", "FAILED ${e.javaClass.simpleName}: ${e.message}")
+                    } finally { running.set(false); runOnUiThread { finish() } }
+                    return@withContext
+                }
                 if (intent.getBooleanExtra("prefetchTemperamentBank", false)) {
                     try {
                         val per = intent.getIntExtra("perTemperament", 4).coerceIn(1, 8)
