@@ -16,6 +16,11 @@ internal class CloudDeviceSigner(private val alias: String) {
         val standard = CloudDeviceSigner("skaz-cloud-signing-v1")
         private val signedHeaders = listOf("If-Match", "If-None-Match", "X-Skaz-Layers", "X-Skaz-Next-Token", "X-Skaz-Public-Key")
 
+        internal fun canonical(method: String, path: String, tokenHash: String, timestamp: String, nonce: String,
+                               digest: String, headers: Map<String, String>): String =
+            (listOf("skaz-sign-v1", method, path, tokenHash, timestamp, nonce, digest) +
+                signedHeaders.map { headers[it].orEmpty() } + listOfNotNull(headers[CloudLayerSource.HEADER])).joinToString("\n")
+
         /** Android's ECDSA returns DER and Web Crypto verifies two fixed-width integers. */
         fun rawSignature(der: ByteArray): ByteArray {
             var at = 0
@@ -57,8 +62,7 @@ internal class CloudDeviceSigner(private val alias: String) {
         val timestamp = (System.currentTimeMillis() / 1000).toString()
         val nonce = hex(ByteArray(16).also { SecureRandom().nextBytes(it) })
         val digest = sha(body ?: byteArrayOf())
-        val canonical = (listOf("skaz-sign-v1", method, path, sha(token.encodeToByteArray()), timestamp, nonce, digest) +
-            signedHeaders.map { headers[it].orEmpty() }).joinToString("\n")
+        val canonical = canonical(method, path, sha(token.encodeToByteArray()), timestamp, nonce, digest, headers)
         val proof = Signature.getInstance("SHA256withECDSA").run {
             initSign(entry().privateKey)
             update(canonical.encodeToByteArray())

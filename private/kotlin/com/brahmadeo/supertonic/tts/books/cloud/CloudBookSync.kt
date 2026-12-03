@@ -79,7 +79,8 @@ internal object CloudBookSync {
         return result
     }
 
-    fun publish(ctx: Context, plan: BookPreparationPlan, json: String, previous: Lookup? = null, check: () -> Unit): String? {
+    fun publish(ctx: Context, plan: BookPreparationPlan, json: String, previous: Lookup? = null,
+                modelSources: Map<String, CloudLayerSource> = emptyMap(), check: () -> Unit): String? {
         if (CloudContributionAccess.provider(LlmSettings.load(ctx)) == null) return null
         val key = previous?.key ?: CloudBookCodec.fingerprint(plan)
         val cache = CloudLayerCache.of(ctx)
@@ -105,7 +106,7 @@ internal object CloudBookSync {
         }
         if (state != null && kept.all { (name, bytes) -> state.active.layers[name]?.sha == CloudLibraryClient.sha(bytes) }) return null
         return try {
-            lookup.client.submit(key, kept, state?.active).also { cache.clearMissing(key) }
+            lookup.client.submit(key, kept, state?.active, modelSources).also { cache.clearMissing(key) }
         } catch (failure: CloudLibraryClient.Failure) {
             if (failure.status == 412) cache.clearMissing(key)
             throw failure
@@ -199,7 +200,7 @@ internal object CloudBookSync {
                         }
                         if (state == null) runCatching { cache.rememberMissing(book.key) } else cache.clearMissing(book.key)
                         if (contributing && (!fromCloud || state?.candidate != null)) {
-                            if (publish(ctx, plan, original, lookup, ::checkSync) != null) sent++
+                            if (publish(ctx, plan, original, lookup, check = ::checkSync) != null) sent++
                         }
                         if (state != null && (available.isNotEmpty() || refresh)) {
                             val segments = lookup.activeSegments

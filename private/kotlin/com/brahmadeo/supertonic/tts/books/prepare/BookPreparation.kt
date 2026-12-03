@@ -13,6 +13,9 @@ import com.brahmadeo.supertonic.tts.books.BookVoices
 import com.brahmadeo.supertonic.tts.books.cloud.CloudBookSync
 import com.brahmadeo.supertonic.tts.books.cloud.CloudBookCodec
 import com.brahmadeo.supertonic.tts.books.cloud.CloudContributionAccess
+import com.brahmadeo.supertonic.tts.books.cloud.CloudLayerSource
+import com.brahmadeo.supertonic.tts.books.cloud.CloudModelSource
+import com.brahmadeo.supertonic.tts.books.cloud.CloudModelTrace
 import com.brahmadeo.supertonic.tts.books.cloud.CloudLayerCache
 import com.brahmadeo.supertonic.tts.books.cloud.CloudLibrarySettings
 import com.brahmadeo.supertonic.tts.llm.LlmConfig
@@ -111,9 +114,15 @@ object BookPreparation {
     class Source internal constructor(internal val config: LlmConfig, internal val gemini: Boolean,
                                        internal val provider: String = if (gemini) "gemini" else "ollama",
                                        /** Вся цепочка облаков (основной → резерв): отказ одного не срывает подготовку. */
-                                       internal val providers: List<String> = listOf(if (gemini) "gemini" else "ollama")) {
+                                       internal val providers: List<String> = listOf(if (gemini) "gemini" else "ollama"),
+                                       private val trace: CloudModelTrace? = null) {
         val label: String get() = if (provider == "library") "Общая база Skaz" else if (provider == "tokenharbor") "TokenHarbor · ${config.tokenharborModel}" else if (provider == "apinex") "APInex · ${config.apinexModel}" else if (provider == "deepseek") "DeepSeek · ${config.deepseekModel}" else if (gemini) "Gemini · ${config.geminiModel}" else "Ollama · ${config.ollamaModel}"
-        fun withThinking(enabled: Boolean) = Source(config.withCloudThinking(enabled), gemini, provider, providers)
+        fun withThinking(enabled: Boolean) = Source(config.withCloudThinking(enabled), gemini, provider, providers, trace)
+        internal fun tracking(trace: CloudModelTrace) = Source(config, gemini, provider, providers, trace)
+        internal fun answered(by: String? = provider) {
+            trace?.record(by?.let { CloudContributionAccess.modelSource(config, it) })
+        }
+        internal fun translatedBy(model: CloudModelSource?) { trace?.record(model) }
         val thinking get() = if (provider == "tokenharbor") config.tokenharborThinking else if (provider == "apinex") config.apinexThinking else if (provider == "deepseek") config.deepseekThinking else if (gemini) config.geminiThinking else config.ollamaThinking
         override fun toString() = label // Never render LlmConfig (it contains credentials).
     }
@@ -278,6 +287,9 @@ object BookPreparation {
                         mutable.value = State(message = "Готовой разметки нет или общая база недоступна. Для подготовки и обмена нужен рабочий ключ платной облачной LLM.")
                         return@run
                     }
+                    val traces = mutableMapOf<String, CloudModelTrace>()
+                    fun track(layer: String) = if (verified == null) source else
+                        source.tracking(traces.getOrPut(layer) { CloudModelTrace() })
                     val total = plan.requests.size
                     mutable.value = State(true, "LLM", 0, total, startedAt = startedAt)
                     // Персонажи и места считаются ЛОКАЛЬНО (GLiNER2.5) и ДО облака: кто в книге человек — для
@@ -375,8 +387,9 @@ object BookPreparation {
                         }.onFailure { if (it is CancellationException) throw it; report(ctx, it) }
                     }
                     val localFirst = ctx.getSharedPreferences("book_preparation", 0).getBoolean(LOCAL_FIRST, true)
+                    val dialogueSource = track("dialogue")
                     val pipeline = CastPipeline(plan, source.thinking, { name, prompt, kind, thinking, accept ->
-                        cachedRequest(folder, name, prompt, kind, thinking, accept, source, cancel)
+                        cachedRequest(folder, name, prompt, kind, thinking, accept, dialogueSource, cancel)
                     }, { stage, done, all -> mutable.value = State(true, stage, done, all, startedAt = startedAt) }, cancel::check,
                         local = if (!localFirst) null else { r -> LocalCast.propose(r, plan.author) { c -> entitiesFound?.personShare(c.forms) } })
                     val casts = pipeline.run()
@@ -393,11 +406,12 @@ object BookPreparation {
                     // Запросы к LLM по-прежнему строго по одному.
                     var sceneResult: SceneMarking.Result? = null
                     if (scenes) {
+                        val sceneSource = track("scene")
                         mutable.value = mutable.value.copy(stage = "Локации: разметка сцен")
-                        sceneResult = markScenes(ctx, plan, folder, source, cancel, startedAt, entitiesFound)
+                        sceneResult = markScenes(ctx, plan, folder, sceneSource, cancel, startedAt, entitiesFound)
                         mutable.value = mutable.value.copy(stage = "Локации: эпоха книги")
-                        var idx = sceneResult.index.withMotorVehicles(motorVehicles(plan, folder, source, cancel))
-                        judgeEvents(ctx, idx.events, folder, source, cancel, startedAt)?.let { idx = idx.withEvents(idx.events.withVerified(it)) }
+                        var idx = sceneResult.index.withMotorVehicles(motorVehicles(plan, folder, sceneSource, cancel))
+                        judgeEvents(ctx, idx.events, folder, sceneSource, cancel, startedAt)?.let { idx = idx.withEvents(idx.events.withVerified(it)) }
                         if (idx.locations.isNotEmpty() || idx.moods.moods.isNotEmpty() || idx.events.events.isNotEmpty())
                             json = JSONObject(json).put("ambience", idx.toJson()).toString()
                     }
@@ -410,7 +424,7 @@ object BookPreparation {
                     }
                     var marking: ReplyMarking.Result? = null
                     if (replies) {
-                        marking = markReplies(plan, BookPackage.parse(json), folder, source, cancel, startedAt)
+                        marking = markReplies(plan, BookPackage.parse(json), folder, dialogueSource, cancel, startedAt)
                         json = JSONObject(json).put("replies", marking.replies).toString()
                     }
                     var preparedSentences = 0
@@ -421,7 +435,7 @@ object BookPreparation {
                                 .filter { w -> w.first().isUpperCase() && w.count { it.lowercaseChar() in "аеёиоуыэюя" } >= 2 }
                                 .map { it.lowercase().replace('ё', 'е') }.toSet()
                         }.getOrDefault(emptySet())
-                        val counts = PreparedMarking.mark(ctx, plan, source, folder, cancel, startedAt, bookNames) { stage, done, all ->
+                        val counts = PreparedMarking.mark(ctx, plan, track("text"), folder, cancel, startedAt, bookNames) { stage, done, all ->
                             mutable.value = State(true, stage, done, all, startedAt = startedAt)
                         }
                         preparedSentences = counts.sentences
@@ -432,7 +446,7 @@ object BookPreparation {
                     }
                     var smartSections = 0
                     if (smart) {
-                        val text = smartText(plan, folder, source, cancel, startedAt)
+                        val text = smartText(plan, folder, track("smart"), cancel, startedAt)
                         smartSections = text.summaries.size
                         json = JSONObject(json).put("smart", text.toJson()).toString()
                     }
@@ -477,7 +491,10 @@ object BookPreparation {
                     }
                     val sent = if (CloudLibrarySettings.enabled(ctx)) {
                         mutable.value = mutable.value.copy(stage = "Обмен разметкой с Skaz Cloud")
-                        runCatching { CloudBookSync.publish(ctx, plan, json, lookup, cancel::check) }
+                        val sources = buildMap<String, CloudLayerSource> {
+                            for ((layer, trace) in traces) trace.result("skaz-book-$layer-v1")?.let { put(layer, it) }
+                        }
+                        runCatching { CloudBookSync.publish(ctx, plan, json, lookup, modelSources = sources, check = cancel::check) }
                             .onFailure { Log.i("SkazCloud", "Синхронизация отложена: ${it.javaClass.simpleName}") }.getOrNull()
                     } else null
                     if (sent != null) completed.bookId?.let { CloudLibrarySettings.checked(ctx, it, true) }
@@ -533,9 +550,10 @@ object BookPreparation {
         val summaries = com.brahmadeo.supertonic.tts.books.smart.SmartPrompts.summarize(text, text.sections.indices.toList(), emptyMap(),
             { prompt, tokens, multi ->
                 val file = File(folder, "smart.${BookPreparationPlan.hash(prompt.toByteArray()).take(16)}.txt")
-                if (file.isFile && file.length() in 1..512 * 1024) file.readText()
+                if (file.isFile && file.length() in 1..512 * 1024) file.readText().also { plain.answered(null) }
                 else try { com.brahmadeo.supertonic.tts.books.smart.SmartRecap.request(plain, prompt, tokens, cancel, multi) }
                     catch (e: CancellationException) { throw e } catch (e: Exception) { throw pauseOr(e) }.also { answer ->
+                    plain.answered()
                     val tmp = File(folder, "${file.name}.tmp")
                     try { tmp.writeText(answer); tmp.renameTo(file) } finally { tmp.delete() }
                 }
@@ -712,7 +730,9 @@ object BookPreparation {
             ctx.getSharedPreferences("SupertonicPrefs", 0).getInt(SceneMarking.EVENTS_DENSITY, SceneMarking.DEFAULT_DENSITY),
             // The generator knows English only: a description the model wrote in Russian (or another language) is
             // translated by the configured cloud (Gemma 4 as the fallback), exactly like «Своя музыка».
-            translate = { text -> runCatching { com.brahmadeo.supertonic.tts.ambience.MusicPrompt.englishSound(ctx, text) }.getOrNull() },
+            translate = { text -> runCatching {
+                com.brahmadeo.supertonic.tts.ambience.MusicPrompt.englishSound(ctx, text, source::translatedBy)
+            }.getOrNull() },
             // Second pass: the descriptions of the actions no kind of the closed list could name are grouped into kinds
             // of their own (one request per book); a lone action is dropped instead of played as «something else».
             // Этап виден в уведомлении: один запрос на всю книгу, с размышлением — минуты (раньше висело «Локации сцен 7/10»).
@@ -808,7 +828,7 @@ object BookPreparation {
                             source: Source, cancel: LlmProviders.CloudCancellation): String {
         // The instruction is part of the key: a changed prompt (a new version) never reuses an old answer.
         val file = File(folder, "$kind.${BookPreparationPlan.hash("$system\n$prompt".toByteArray()).take(16)}.json")
-        if (file.isFile && file.length() <= 512 * 1024) return file.readText()
+        if (file.isFile && file.length() <= 512 * 1024) return file.readText().also { source.answered(null) }
         val config = source.withThinking(false).config
         // Та же цепочка, что при чтении: основной сервер, затем резерв. Отказ одного облака (ключ, 401, лимит)
         // не срывает подготовку — запрос уходит на следующий. Отказавший сервер запоминается до конца подготовки.
@@ -830,6 +850,7 @@ object BookPreparation {
                     if (valid) {
                         val tmp = File(folder, "${file.name}.tmp")
                         try { tmp.writeText(raw); check(tmp.renameTo(file)) { "Не удалось сохранить ответ LLM" } } finally { tmp.delete() }
+                        source.answered(provider)
                         return raw
                     }
                     if (first == null) first = IllegalStateException("LLM вернула ответ не в формате JSON")
@@ -895,7 +916,8 @@ object BookPreparation {
     private fun cachedRequest(folder: File, name: String, prompt: String, kind: CastCheck.Kind, thinking: Boolean,
                               accept: (JSONObject) -> Boolean, source: Source, cancel: LlmProviders.CloudCancellation): JSONObject {
         val file = File(folder, "$name.${BookPreparationPlan.hash("$thinking\n$prompt".toByteArray()).take(16)}.json")
-        if (file.isFile && file.length() <= 512 * 1024) runCatching { CastCheck.parse(file.readText(), kind) }.getOrNull()?.takeIf(accept)?.let { return it }
+        if (file.isFile && file.length() <= 512 * 1024)
+            runCatching { CastCheck.parse(file.readText(), kind) }.getOrNull()?.takeIf(accept)?.let { source.answered(null); return it }
         val config = source.withThinking(thinking).config
         // Medium thinking by default (user's choice: speed); providers without it take the nearest lower level
         // (DeepSeek v4.1 Flash on Ollama offers low / high / max → low).
@@ -920,6 +942,7 @@ object BookPreparation {
                     if (answer != null && accept(answer)) {
                         val tmp = File(folder, "${file.name}.tmp")
                         try { tmp.writeText(answer.toString()); check(tmp.renameTo(file)) { "Не удалось сохранить ответ LLM" } } finally { tmp.delete() }
+                        source.answered(provider)
                         return answer
                     }
                     if (first == null) first = IllegalStateException(if (answer == null) "LLM вернула ответ не в формате JSON; повторите подготовку" else "LLM вернула неполный ответ; повторите подготовку")

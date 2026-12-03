@@ -129,15 +129,22 @@ internal class CloudLibraryClient(private val token: String, private val signer:
     }
 
 
-    fun submit(key: String, layers: Map<String, ByteArray>, active: Revision?): String {
+    fun submit(key: String, layers: Map<String, ByteArray>, active: Revision?,
+               modelSources: Map<String, CloudLayerSource> = emptyMap()): String {
         require(hash.matches(key) && layers.isNotEmpty())
         val sorted = layers.toSortedMap()
         require(sorted.size <= 16 && sorted.values.sumOf { it.size } <= COMPRESSED)
         val header = sorted.entries.joinToString(",") { (id, value) -> "$id=${value.size}" }
         val etag = if (active == null) "If-None-Match" to "*" else "If-Match" to "\"${active.key}\""
         val body = ByteArrayOutputStream().apply { sorted.values.forEach { write(it) } }.toByteArray()
-        return JSONObject(call("PUT", "/v1/books/$key", mapOf(etag,
-            "Content-Type" to "application/octet-stream", "X-Skaz-Layers" to header), body).decodeToString()).getString("status")
+        val headers = mutableMapOf(etag, "Content-Type" to "application/octet-stream", "X-Skaz-Layers" to header)
+        if (modelSources.isNotEmpty()) {
+            val changed = modelSources.keys.filterTo(mutableSetOf()) { id ->
+                sorted[id]?.let { active?.layers?.get(id)?.sha != sha(it) } == true
+            }
+            CloudLayerSource.header(modelSources, changed)?.let { headers[CloudLayerSource.HEADER] = it }
+        }
+        return JSONObject(call("PUT", "/v1/books/$key", headers, body).decodeToString()).getString("status")
     }
 
     fun vote(key: String, active: Revision, candidate: Revision, verdict: String) {
@@ -159,7 +166,7 @@ internal class CloudLibraryClient(private val token: String, private val signer:
             readTimeout = 5000
             instanceFollowRedirects = false
             setRequestProperty("Authorization", "Bearer $token")
-            setRequestProperty("User-Agent", "Skaz-Android/5.0.8")
+            setRequestProperty("User-Agent", "Skaz-Android/" + com.brahmadeo.supertonic.tts.BuildConfig.VERSION_NAME)
             headers.forEach { (key, value) -> setRequestProperty(key, value) }
             if (method == "PUT") signer.headers(method, path, token, headers, body)
                 .forEach { (key, value) -> setRequestProperty(key, value) }

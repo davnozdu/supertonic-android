@@ -1,6 +1,8 @@
 package com.brahmadeo.supertonic.tts.ambience
 
 import android.content.Context
+import com.brahmadeo.supertonic.tts.books.cloud.CloudContributionAccess
+import com.brahmadeo.supertonic.tts.books.cloud.CloudModelSource
 import com.brahmadeo.supertonic.tts.llm.LlmProviders
 import org.json.JSONObject
 
@@ -23,22 +25,26 @@ object MusicPrompt {
     fun english(context: Context, text: String): String = english(context, text, INSTRUCTION)
 
     /** The same for the description of a sound (a place's background, an event): translated as a sound, not as music. */
-    fun englishSound(context: Context, text: String): String = english(context, text, SOUND_INSTRUCTION)
+    internal fun englishSound(context: Context, text: String, onModel: (CloudModelSource?) -> Unit): String =
+        english(context, text, SOUND_INSTRUCTION, onModel)
 
-    private fun english(context: Context, text: String, instruction: String): String {
+    private fun english(context: Context, text: String, instruction: String, onModel: ((CloudModelSource?) -> Unit)? = null): String {
         val clean = text.trim()
         require(clean.isNotEmpty()) { "Опишите музыку" }
         if (!cyrillic(clean)) return clean
         val cloud = runCatching {
             val source = com.brahmadeo.supertonic.tts.books.prepare.BookPreparation.source(context).withThinking(false)
             parse(LlmProviders.cloudRequest(source.config, clean, instruction, schema, source.gemini, tokens = 400, deadlineMs = 30_000L,
-                provider = source.provider, temperature = 0.2))
+                provider = source.provider, temperature = 0.2))?.also {
+                onModel?.invoke(CloudContributionAccess.modelSource(source.config, source.provider))
+            }
         }.getOrNull()
         if (cloud != null) return cloud
         val local = runCatching {
             parse(LlmProviders.localRaw(context, com.brahmadeo.supertonic.tts.llm.LlmSettings.load(context), instruction, clean))
         }.getOrNull()
-        return local ?: error("Не удалось перевести описание: облако и Gemma 4 недоступны. Напишите описание по-английски")
+        return local?.also { onModel?.invoke(null) }
+            ?: error("Не удалось перевести описание: облако и Gemma 4 недоступны. Напишите описание по-английски")
     }
 
     private fun parse(raw: String): String? {

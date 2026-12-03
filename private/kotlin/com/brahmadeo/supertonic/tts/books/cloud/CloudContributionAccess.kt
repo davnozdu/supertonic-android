@@ -30,6 +30,9 @@ internal object CloudContributionAccess {
 
     fun configured(config: LlmConfig) = config.cloudOrder().any { credentials(config, it) != null }
 
+    fun modelSource(config: LlmConfig, provider: String): CloudModelSource? =
+        credentials(config, provider)?.first?.let { CloudModelSource.hosted(provider, it) }
+
     @Synchronized fun provider(config: LlmConfig, cancel: LlmProviders.CloudCancellation? = null): String? {
         for (provider in config.cloudOrder()) {
             cancel?.check()

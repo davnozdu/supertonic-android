@@ -147,7 +147,7 @@ jobs:
 
       - name: Sign all release APKs
         # AGP emits one APK per ABI plus a universal fallback. We sign each
-        # one independently and rename it `Supertonic-<tag>-<abi>.apk` so
+        # one independently and rename it `Skaz-<tag>-<abi>.apk` so
         # users can pick their architecture from the GitHub Releases page.
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -164,7 +164,7 @@ jobs:
             ABI="${BASENAME#app-}"
             ABI="${ABI%-release-unsigned.apk}"
             ALIGNED="$RELEASE_DIR/${BASENAME%.apk}-aligned.apk"
-            SIGNED="$OUT_DIR/Supertonic-${TAG}-${ABI}.apk"
+            SIGNED="$OUT_DIR/Skaz-${TAG}-${ABI}.apk"
             "${{ steps.buildtools.outputs.path }}/zipalign" -v -p 4 "$UNSIGNED" "$ALIGNED"
             "${{ steps.buildtools.outputs.path }}/apksigner" sign \
               --ks "${{ steps.keystore.outputs.path }}" \
@@ -194,7 +194,7 @@ jobs:
       - name: Upload signed APKs as artifact
         uses: actions/upload-artifact@v5
         with:
-          name: Supertonic-${{ env.RELEASE_TAG }}
+          name: Skaz-${{ env.RELEASE_TAG }}
           path: ${{ env.SIGNED_DIR }}/*.apk
           if-no-files-found: error
           retention-days: 90

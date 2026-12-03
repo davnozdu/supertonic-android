@@ -353,7 +353,8 @@ object LlmPreparation {
      * texts and Silero's opinions (reused to fill unmarked words, so Silero runs once per batch). On a failed judge
      * the no-judge rule decides; on any other failure the LLM's own marks stay. */
     private fun stressVote(ctx: Context, c: LlmConfig, outputs: List<String>, sources: List<String>, judge: String,
-                           bookNames: Set<String> = emptySet(), stopped: () -> Boolean): Pair<List<String>, List<String>?> = try {
+                           bookNames: Set<String> = emptySet(), onJudge: ((String) -> Unit)? = null,
+                           stopped: () -> Boolean): Pair<List<String>, List<String>?> = try {
         val started = SystemClock.elapsedRealtime()
         val silero = outputs.map { com.brahmadeo.supertonic.tts.local.RussianStressVote.silero(ctx, it) }
         val offlineMs = SystemClock.elapsedRealtime() - started
@@ -361,6 +362,7 @@ object LlmPreparation {
         val asked = plan.disputes.take(StressCheck.MAX_JUDGED)
         // Local Gemma does not judge: on the hard probe set it answered few disputes, mostly wrongly (59/71 against 61/71
         // for the dictionaries' rule), and it cost 1-3 s per paragraph. The no-judge rule decides (choices = null).
+        var actualJudge: String? = null
         val choices: List<Int?>? = if (asked.isEmpty()) emptyList() else if (judge == "local" || !com.brahmadeo.supertonic.tts.utils.StressOptions.arbiter(ctx)) null else try {
             val first = StressCheck.items(asked, secondFirst = false)
             val second = StressCheck.items(asked, secondFirst = true)
@@ -380,7 +382,8 @@ object LlmPreparation {
                 val judgeProvider = if (LlmProviders.verifierOverride in listOf("GEMINI", "OLLAMA")) { if (judgeGemini) "gemini" else "ollama" } else judge
                 val reversed = verifyPool.submit<List<Int?>> { LlmProviders.verifyStress(c, second, judgeGemini, stopped, judgeProvider) }
                 try {
-                    LlmProviders.verifyStress(c, first, judgeGemini, stopped, judgeProvider) to reversed.get(30, TimeUnit.SECONDS)
+                    (LlmProviders.verifyStress(c, first, judgeGemini, stopped, judgeProvider) to
+                        reversed.get(30, TimeUnit.SECONDS)).also { actualJudge = judgeProvider }
                 } finally { reversed.cancel(true) }
             }
             val n = plan.disputes.size
@@ -390,6 +393,7 @@ object LlmPreparation {
             Log.w("LlmPreparation", "Stress judge failed: ${e.javaClass.simpleName}: ${e.message}; dictionaries decide"); null
         }
         val checked = StressCheck.resolve(plan, choices, com.brahmadeo.supertonic.tts.local.RussianStressVote.tie(ctx))
+        if (choices?.any { it != null } == true) actualJudge?.let { onJudge?.invoke(it) }
         Log.i("LlmPreparation", "Stress vote judge=${if (asked.isEmpty()) "-" else if (judge == "local") "gemma" else if (choices == null) "off" else LlmProviders.lastVerifier} agreed=${plan.agreed} single=${plan.single} llmOnly=${plan.llmOnly} disputes=${plan.disputes.size} asked=${asked.size} secondChosen=${StressCheck.lastSecondChosen} tieBreaks=${StressCheck.lastTieBreaks} offlineMs=$offlineMs ms=${SystemClock.elapsedRealtime() - started}")
         checked to silero
     } catch (e: Exception) {
@@ -407,7 +411,8 @@ object LlmPreparation {
      * Числа и знаки не трогаются: буквы на выходе те же, что на входе.
      */
     internal fun dictionaryFirst(ctx: Context, c: LlmConfig, texts: List<String>, judge: String,
-                                 bookNames: Set<String> = emptySet(), stopped: () -> Boolean = { false }): List<String> {
+                                 bookNames: Set<String> = emptySet(), onJudge: ((String) -> Unit)? = null,
+                                 stopped: () -> Boolean = { false }): List<String> {
         initialize(ctx)
         val options = com.brahmadeo.supertonic.tts.utils.StressOptions
         val yoSilero = options.yoSilero(ctx)
@@ -417,7 +422,7 @@ object LlmPreparation {
             if (yoSilero) com.brahmadeo.supertonic.tts.utils.YoRestore.apply(withNames, ambiguousLocalYo, explicit) {
                 com.brahmadeo.supertonic.tts.local.LocalRussianStress.yoForm(ctx, it) } else withNames
         }
-        val (voted, opinions) = stressVote(ctx, c, named, texts, judge, bookNames = bookNames, stopped = stopped)
+        val (voted, opinions) = stressVote(ctx, c, named, texts, judge, bookNames, onJudge, stopped)
         return voted.mapIndexed { i, arbitrated ->
             val opinion = offlineMarks(ctx, arbitrated, opinions?.getOrNull(i))
             val safe = com.brahmadeo.supertonic.tts.utils.RussianYoPolicy.apply(arbitrated, opinion, yoSilero)

@@ -89,10 +89,11 @@ object PreparedMarking {
         val cache = File(folder, "dtext.$key.json")
         if (cache.isFile) {
             val lines = runCatching { cache.readLines() }.getOrDefault(emptyList())
-            if (lines.size == batch.size) return lines
+            if (lines.size == batch.size) return lines.also { source.answered(null) }
         }
         val prepared = com.brahmadeo.supertonic.tts.llm.LlmPreparation.dictionaryFirst(ctx, source.withThinking(false).config, batch,
-            source.provider, bookNames = bookNames) { cancel.isCancelled }.map { BookNameStress.apply(it, names) }
+            source.provider, bookNames = bookNames, onJudge = source::answered) { cancel.isCancelled }
+            .map { BookNameStress.apply(it, names) }
         cancel.check()
         runCatching {
             val tmp = File(folder, "${cache.name}.tmp")
@@ -109,13 +110,14 @@ object PreparedMarking {
         val cache = File(folder, "text.$key.json")
         if (cache.isFile) {
             val lines = runCatching { cache.readLines() }.getOrDefault(emptyList())
-            if (lines.size == batch.size) return lines
+            if (lines.size == batch.size) return lines.also { source.answered(null) }
         }
         // Без размышления (как при чтении — решение пользователя) и с нормальным для подготовки книги сроком: срок
         // «быстрого» пути (8 с + 4 мс на знак) размышляющая модель не успевала, соединение рвалось («Socket closed»).
         val prepared = LlmProviders.cloud(source.withThinking(false).config, batch, source.gemini, provider = source.provider,
             slow = true, deadlineMs = 180_000L)
         cancel.check()
+        source.answered()
         runCatching {
             val tmp = File(folder, "${cache.name}.tmp")
             tmp.writeText(prepared.joinToString("\n") { it.replace("\n", " ") })
