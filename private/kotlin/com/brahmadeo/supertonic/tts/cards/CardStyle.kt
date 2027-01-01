@@ -30,7 +30,7 @@ enum class CardStyle(val key: String, val title: String, internal val said: Stri
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key?.trim()?.lowercase() } ?: PLAIN
         /** «Поздравь Сашу в стихах», «спой Оле частушки». */
-        fun heard(phrase: String) = phrase.lowercase().let { t -> entries.firstOrNull { it.said.isNotEmpty() && Regex("(?<!\\p{L})(?:${it.said})").containsMatchIn(t) } ?: PLAIN }
+        fun heard(phrase: String) = phrase.lowercase().let { t -> entries.firstOrNull { val said = it.said; said.isNotEmpty() && Regex("(?<!\\p{L})(?:$said)").containsMatchIn(t) } ?: PLAIN }
         /** Четверостишие читается одним дыханием: строки сходятся в абзац, пустая строка делит абзацы. */
         fun flow(text: String) = text.replace("\r", "").split(Regex("\\n[ \\t]*\\n+")).map { b ->
             val lines = b.split('\n').map { it.trim() }.filter { it.isNotEmpty() }

@@ -49,7 +49,7 @@ data class CardPerson(val name: String, val kind: CardSpeaker.Kind, val voice: S
         const val MAX = 8
         private val guesses = listOf("бабул|бабуш|прабаб|тёщ|тещ|свекров" to CardSpeaker.Kind.GRANDMA, "дедул|дедуш|прадед|тест|свёкор|свекор" to CardSpeaker.Kind.GRANDPA,
             "мам|жен|тёт|тет|сестр|невест|подруг|коллега ж" to CardSpeaker.Kind.WOMAN, "дочк|доч|внучк|девоч" to CardSpeaker.Kind.GIRL,
-            "сын|внук|мальч|реб" to CardSpeaker.Kind.BOY).map { Regex("^(?:${it.first})") to it.second }
+            "сын|внук|мальч|реб" to CardSpeaker.Kind.BOY).map { (words, kind) -> Regex("^(?:$words)") to kind }
         /** По слову родства; иначе мужской. */
         fun guess(name: String) = name.trim().lowercase().let { n -> CardSpeaker.Kind.entries.firstOrNull { it.label == n } ?: guesses.firstOrNull { it.first.containsMatchIn(n) }?.second ?: CardSpeaker.Kind.MAN }
         /** Имя, которое можно поставить в метку: буквы, пробелы и номер в конце. */
