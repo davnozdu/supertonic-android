@@ -67,9 +67,18 @@ class SmartBookCommandActivity : Activity() {
         }
         SmartMatcher.choose(this, place)
         if (kind == null) return
+        val fromParagraph = if (kind == SmartRecap.Kind.MISSED) {
+            val explicit = intent.getStringExtra("from_paragraph")?.toIntOrNull()
+            val byText = intent.getStringExtra("from_text")?.take(MAX_TEXT)?.takeIf { it.isNotBlank() }
+                ?.let { SmartMatcher.locate(this, it)?.takeIf { p -> p.key == place.key }?.paragraph }
+            val byTime = intent.getStringExtra("from_time")?.toLongOrNull()?.takeIf { it > 0L }
+                ?.let { SleepJournal.findAt(SleepJournal.recentSession(this, place.key), it)?.paragraph }
+            val byJournal = SleepJournal.suggestRecovery(this, place.key)?.entry?.paragraph
+            explicit ?: byText ?: byTime ?: byJournal ?: -1
+        } else -1
         val speak = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).getBoolean("smart_book_speak", true)
         SmartSpeech.stop()
-        SmartRecap.start(this, kind, place)
+        SmartRecap.start(this, kind, place, fromParagraph)
         SmartRecapService.follow(this, speak)
         // The plugin draws its own window with the text and the controls («window»); otherwise Skaz's panel shows the text
         // when it is not read aloud.

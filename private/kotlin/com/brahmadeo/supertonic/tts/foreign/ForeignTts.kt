@@ -40,7 +40,7 @@ object ForeignTts {
     fun connected(ctx: Context): List<String> {
         if (!enabled(ctx)) return emptyList()
         val installed = engines(ctx)
-        return languages(ctx).filter { resolve(ctx, it.engine, installed) != null }.map { it.language }
+        return languages(ctx).filter { resolve(ctx, it.engine, installed) != null && (!it.engine.startsWith(OwnVoices.PREFIX) || OwnVoices.speaks(ctx, it.engine, it.language)) }.map { it.language }
     }
     /** Language of a fragment: the reader's tag, Czech hints, Android's language detector, the first connected one. */
     fun language(ctx: Context, text: String, requested: String): String {
@@ -58,6 +58,7 @@ object ForeignTts {
             .filter { result.getConfidenceScore(it) >= 0.5f }.map { it.toLanguageTag().substringBefore('-') }
     }.getOrDefault(emptyList())
     private fun resolve(ctx: Context, chosen: String, installed: List<Engine> = engines(ctx)): String? {
+        if (chosen.startsWith(OwnVoices.PREFIX)) return chosen.takeIf { OwnVoices.ready(ctx, it) }
         if (chosen.isNotEmpty()) return installed.firstOrNull { it.id == chosen }?.id
         val default = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.TTS_DEFAULT_SYNTH)
         return installed.firstOrNull { it.id == default }?.id ?: installed.firstOrNull { it.system }?.id
@@ -78,10 +79,10 @@ object ForeignTts {
     private var cacheBytes = 0
     private val idle = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "ForeignTtsIdle").apply { isDaemon = true } }
     init { idle.scheduleWithFixedDelay({ synchronized(this) {
-        if (clients.isNotEmpty() && android.os.SystemClock.elapsedRealtime() - lastUse > 120000) closeClients()
+        if (lastUse != 0L && android.os.SystemClock.elapsedRealtime() - lastUse > 120000) { closeClients(); OwnVoices.close(); lastUse = 0 }
     } }, 15, 15, TimeUnit.SECONDS) }
     fun reset() { idle.execute { synchronized(this) {
-        closeClients(); cache.clear(); cacheBytes = 0; cooldown.clear()
+        closeClients(); OwnVoices.close(); cache.clear(); cacheBytes = 0; cooldown.clear()
     } } }
     @Synchronized fun clearAudioCache() { cache.clear(); cacheBytes=0 }
     private fun closeClients() { clients.values.forEach { runCatching { it.tts.shutdown() } }; clients.clear() }
@@ -95,14 +96,28 @@ object ForeignTts {
         }
         future.get()
     }
+    private fun keep(key: String, pcm: ByteArray) {
+        cache[key] = pcm; cacheBytes += pcm.size
+        while (cacheBytes > 32_000_000 || cache.size > 128) {
+            val first = cache.entries.first(); cacheBytes -= first.value.size; cache.remove(first.key)
+        }
+    }
     @Synchronized fun synthesize(ctx: Context, text: String, language: String, speed: Float,
-        targetRate: Int, gain: Float): ByteArray? {
-        val engine = engineFor(ctx, language) ?: return null
+        targetRate: Int, gain: Float, voice: String? = null): ByteArray? {
+        val engine = voice?.takeIf { OwnVoices.ready(ctx, it) && OwnVoices.speaks(ctx, it, language) } ?: engineFor(ctx, language) ?: return null
         lastUse = android.os.SystemClock.elapsedRealtime()
         val key = "$engine\u0000$language\u0000$speed\u0000$targetRate\u0000$gain\u0000$text"
         cache[key]?.let { Log.i("ForeignTTS", "Audio cache hit lang=$language chars=${text.length}"); return it }
         val providerKey = "$engine:$language"
         if (lastUse < (cooldown[providerKey] ?: 0)) return null
+        if (engine.startsWith(OwnVoices.PREFIX)) return try {
+            val started = android.os.SystemClock.elapsedRealtime()
+            OwnVoices.synthesize(ctx, engine, text, language, speed, targetRate, gain).also { pcm ->
+                keep(key, pcm); Log.i("ForeignTTS", "Own voice $engine lang=$language chars=${text.length} audioMs=${pcm.size * 500L / targetRate} ms=${android.os.SystemClock.elapsedRealtime() - started}") }
+        } catch (e: Exception) {
+            if (!SupertonicTTS.isCancelled()) { cooldown[providerKey] = android.os.SystemClock.elapsedRealtime() + 60000; Log.w("ForeignTTS", "Own voice $engine lang=$language: ${e.javaClass.simpleName} ${e.message?.take(120)}") }
+            null
+        } finally { lastUse = android.os.SystemClock.elapsedRealtime() }
         var file: File? = null
         var sink: android.os.ParcelFileDescriptor? = null
         try {
@@ -150,10 +165,7 @@ object ForeignTts {
             check(source.isNotEmpty()) { "External engine did not return audio chunks" }
             check(format == AudioFormat.ENCODING_PCM_16BIT || format == AudioFormat.ENCODING_PCM_FLOAT)
             val pcm = ForeignPcm.convert(source, rate, channels, format == AudioFormat.ENCODING_PCM_FLOAT, targetRate, gain)
-            cache[key] = pcm; cacheBytes += pcm.size
-            while (cacheBytes > 32_000_000 || cache.size > 128) {
-                val first = cache.entries.first(); cacheBytes -= first.value.size; cache.remove(first.key)
-            }
+            keep(key, pcm)
             Log.i("ForeignTTS", "Synthesized engine=$engine lang=$language chars=${text.length} audioMs=${pcm.size*500L/targetRate}")
             return pcm
         } catch (t: Exception) {

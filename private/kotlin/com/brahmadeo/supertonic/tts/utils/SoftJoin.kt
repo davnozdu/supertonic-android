@@ -17,10 +17,17 @@ class SoftJoin(rate: Int, fadeOutMs: Int = 6, fadeInMs: Int = 3) {
 
     /** Байты, которые можно отдать сейчас (всё, кроме придержанного хвоста). */
     fun push(data: ByteArray): ByteArray {
-        val all = if (held.isEmpty()) data else held + data
-        val keep = minOf(holdBytes, all.size).let { if ((all.size - it) % 2 != 0) it + 1 else it }.coerceAtMost(all.size)
-        held = all.copyOfRange(all.size - keep, all.size)
-        val out = all.copyOfRange(0, all.size - keep)
+        val old = held
+        val size = old.size + data.size
+        val keep = minOf(holdBytes, size).let { if ((size - it) % 2 != 0) it + 1 else it }.coerceAtMost(size)
+        val emitted = size - keep
+        val out = ByteArray(emitted)
+        held = ByteArray(keep)
+        val oldHead = minOf(old.size, emitted)
+        old.copyInto(out, endIndex = oldHead)
+        data.copyInto(out, destinationOffset = oldHead, endIndex = emitted - oldHead)
+        old.copyInto(held, startIndex = oldHead)
+        data.copyInto(held, destinationOffset = old.size - oldHead, startIndex = emitted - oldHead)
         fadeIn(out)
         return out
     }

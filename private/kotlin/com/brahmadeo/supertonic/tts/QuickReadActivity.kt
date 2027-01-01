@@ -60,6 +60,43 @@ class QuickReadActivity : ComponentActivity() {
                     TextButton(onClick = { ReadingControls.paragraph(this@QuickReadActivity, -1) }) { Text("← Абзац") }
                     TextButton(onClick = { ReadingControls.paragraph(this@QuickReadActivity, 1) }) { Text("Абзац →") }
                 }
+                var smartSleepOn by remember { mutableStateOf(SleepTimer.smartSleepEnabled(this@QuickReadActivity)) }
+                var cozyOn by remember { mutableStateOf(SleepTimer.cozyModeEnabled(this@QuickReadActivity)) }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Умный сон", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Вечерний уют: следит за датчиками часов (сон, пульс, шаги), мягко убаюкивает снижением громкости и ставит паузу.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Switch(smartSleepOn, {
+                        smartSleepOn = it
+                        SleepTimer.setSmartSleepEnabled(this@QuickReadActivity, it)
+                        SleepTimer.setSmartPauseEnabled(this@QuickReadActivity, it)
+                    })
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Домашний уют", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Тёплый мягкий тембр, без криков и резких звуков — чтобы спокойно отдохнуть.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Switch(cozyOn, {
+                        cozyOn = it
+                        SleepTimer.setCozyModeEnabled(this@QuickReadActivity, it)
+                    })
+                }
                 TextButton(onClick = { timerExpanded = !timerExpanded }) { Text("Таймер сна · $timerStatus") }
                 if (timerExpanded) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -93,27 +130,32 @@ class QuickReadActivity : ComponentActivity() {
         var books by remember { mutableStateOf<List<com.brahmadeo.supertonic.tts.books.smart.SmartLibrary.Book>>(emptyList()) }
         var chosen by remember { mutableStateOf<com.brahmadeo.supertonic.tts.books.smart.SmartText?>(null) }
         var chosenKey by remember { mutableStateOf("") }
+        var sleepRecovery by remember { mutableStateOf<com.brahmadeo.supertonic.tts.books.smart.SleepJournal.Recovery?>(null) }
         val scope = rememberCoroutineScope()
         // Opened by «Ранее в книге» of the notification: start it once the place is known.
         var fromNotification by remember { mutableStateOf(intent.getStringExtra("recap")) }
         val ctx = this
         LaunchedEffect(live) {
-            place = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val pair = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 empty = com.brahmadeo.supertonic.tts.books.smart.SmartLibrary.isEmpty(ctx)
-                smart.last(ctx)?.let { p ->
-                    val text = com.brahmadeo.supertonic.tts.books.smart.SmartLibrary.text(ctx, p.key) ?: return@let null
-                    val section = text.sectionOf(p.paragraph)
-                    val percent = if (text.paragraphs > 0) p.paragraph * 100 / text.paragraphs else 0
-                    p to "«${text.title}» · ${text.sections[section].title.ifBlank { "раздел ${section + 1}" }} · прочитано около $percent %"
+                val p = smart.last(ctx)?.let { pos ->
+                    val text = com.brahmadeo.supertonic.tts.books.smart.SmartLibrary.text(ctx, pos.key) ?: return@let null
+                    val section = text.sectionOf(pos.paragraph)
+                    val percent = if (text.paragraphs > 0) pos.paragraph * 100 / text.paragraphs else 0
+                    pos to "«${text.title}» · ${text.sections[section].title.ifBlank { "раздел ${section + 1}" }} · прочитано около $percent %"
                 }
+                val rec = p?.first?.key?.let { key -> com.brahmadeo.supertonic.tts.books.smart.SleepJournal.suggestRecovery(ctx, key) }
+                p to rec
             }
+            place = pair.first
+            sleepRecovery = pair.second
         }
         // The retelling is made and read by a background service: the panel may be closed, the screen off.
-        fun ask(kind: com.brahmadeo.supertonic.tts.books.smart.SmartRecap.Kind) {
-            val p = place?.first ?: return
+        fun ask(kind: com.brahmadeo.supertonic.tts.books.smart.SmartRecap.Kind, targetPos: com.brahmadeo.supertonic.tts.books.smart.SmartMatcher.Position? = null, fromParagraph: Int = -1) {
+            val p = targetPos ?: place?.first ?: return
             com.brahmadeo.supertonic.tts.books.smart.SmartSpeech.stop()
             ReadingControls.pause(this) // the book waits while the retelling is made and read
-            recap.start(this, kind, p)
+            recap.start(this, kind, p, fromParagraph)
             service.follow(this, getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).getBoolean("smart_book_speak", true))
         }
         LaunchedEffect(place) {
@@ -176,6 +218,39 @@ class QuickReadActivity : ComponentActivity() {
             }
         }
         if (current == null) { HorizontalDivider(); return }
+        sleepRecovery?.let { rec ->
+            val fmt = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()) }
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Сон (${rec.sourceLabel}): около ${fmt.format(java.util.Date(rec.fellAsleepAt))}",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        "Точка возврата ${fmt.format(java.util.Date(rec.targetAt))}" +
+                            (if (rec.entry.sectionTitle.isNotBlank()) " · ${rec.entry.sectionTitle}" else ""),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(modifier = Modifier.weight(1f), enabled = !state.running, onClick = {
+                            com.brahmadeo.supertonic.tts.books.smart.SleepJournal.acknowledge(ctx, rec.fellAsleepAt)
+                            ask(
+                                com.brahmadeo.supertonic.tts.books.smart.SmartRecap.Kind.MISSED,
+                                targetPos = com.brahmadeo.supertonic.tts.books.smart.SmartMatcher.Position(rec.entry.key, rec.currentParagraph, System.currentTimeMillis()),
+                                fromParagraph = rec.entry.paragraph
+                            )
+                        }) { Text("Что пропустил") }
+                        OutlinedButton(modifier = Modifier.weight(1f), enabled = !state.running, onClick = {
+                            com.brahmadeo.supertonic.tts.books.smart.SleepJournal.acknowledge(ctx, rec.fellAsleepAt)
+                            ask(
+                                com.brahmadeo.supertonic.tts.books.smart.SmartRecap.Kind.BEFORE_SLEEP,
+                                targetPos = com.brahmadeo.supertonic.tts.books.smart.SmartMatcher.Position(rec.entry.key, rec.entry.paragraph, System.currentTimeMillis())
+                            )
+                        }) { Text("Перед сном") }
+                    }
+                }
+            }
+        }
         // Two equal buttons per row: the labels wrap on a narrow phone instead of pushing one off the screen.
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(modifier = Modifier.weight(1f), enabled = !state.running, onClick = { ask(com.brahmadeo.supertonic.tts.books.smart.SmartRecap.Kind.BEFORE) }) { Text("Ранее в книге") }
@@ -185,7 +260,10 @@ class QuickReadActivity : ComponentActivity() {
             OutlinedButton(modifier = Modifier.weight(1f), enabled = !state.running, onClick = { ask(com.brahmadeo.supertonic.tts.books.smart.SmartRecap.Kind.CHAPTER) }) { Text("Эта глава") }
             OutlinedButton(modifier = Modifier.weight(1f), enabled = !state.running, onClick = { ask(com.brahmadeo.supertonic.tts.books.smart.SmartRecap.Kind.WHO) }) { Text("Кто есть кто") }
         }
-        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !state.running, onClick = { confirmEnding = true }) { Text("Чем закончится") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(modifier = Modifier.weight(1f), enabled = !state.running, onClick = { ask(com.brahmadeo.supertonic.tts.books.smart.SmartRecap.Kind.BEFORE_SLEEP) }) { Text("Перед сном") }
+            OutlinedButton(modifier = Modifier.weight(1f), enabled = !state.running, onClick = { confirmEnding = true }) { Text("Чем закончится") }
+        }
 
         if (confirmEnding) AlertDialog(onDismissRequest = { confirmEnding = false },
             title = { Text("Чем закончится книга") },

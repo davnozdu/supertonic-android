@@ -23,6 +23,8 @@ class CloudModelSourcesTest {
         cached.record(ollama)
         assertNull(cached.result("dialogue-v1"))
         assertNull(CloudModelSource.hosted("ollama", "https://example.invalid"))
+        assertEquals("google", CloudModelSource.hosted("gemini", "gemini-4-argon")?.provider)
+        assertNull(CloudModelSource.hosted("apinex", "deepseek-chat"))
     }
 
     @Test fun headerDescribesOnlyChangedLayersAndUsesCatalogProviderId() {

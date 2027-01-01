@@ -290,6 +290,8 @@ class LlmSettingsActivity : ComponentActivity() {
                         Text("Шлюз-посредник: текст уходит TokenHarbor, а от него — поставщику модели. Бесплатный аккаунт — 60 запросов в минуту, " +
                             "Skaz столько не отправляет. Ключ хранится зашифрованным в Android Keystore.", style = MaterialTheme.typography.bodySmall)
                         HorizontalDivider()
+                        ChatGptFields(config) { config = it; save() }
+                        HorizontalDivider()
                         Text("Gemini", style = MaterialTheme.typography.titleLarge)
                         OutlinedTextField(config.geminiKey, { config = config.copy(geminiKey = it) }, label = { Text("Ключ Gemini API") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                         Button(onClick = { refresh(true) }, enabled = !busy) { Text("Считать актуальные модели Gemini") }
@@ -426,17 +428,66 @@ class LlmSettingsActivity : ComponentActivity() {
                         Button(onClick = { save() }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить настройки") }
                         }
                         if (section == Section.STRESS) {
+                        val accents = com.brahmadeo.supertonic.tts.ruaccent.RuAccent2
+                        var accentChoice by remember { mutableStateOf(accents.choice(this@LlmSettingsActivity)?.id ?: accents.OFF) }
+                        var accentBusy by remember { mutableStateOf<String?>(null) }
+                        var accentStatus by remember { mutableStateOf("") }
+                        var accentRevision by remember { mutableIntStateOf(0) }
+                        val oldScheme = accentChoice == accents.OFF
+                        fun chooseAccent(id: String) { accentChoice = id; pausePrefs.edit().putString(com.brahmadeo.supertonic.tts.utils.StressOptions.RUACCENT2, id).apply() }
+                        Text("Модель ударений RUAccent 2.0", style = MaterialTheme.typography.titleSmall)
+                        Text("Ставит ударения и ё по смыслу предложения (за́мок или замо́к), на телефоне и без сети. Знаки, уже написанные в книге или в словаре пользователя, сохраняются. Средняя модель скачивается сама по Wi-Fi, остальные — после выбора.", style = MaterialTheme.typography.bodySmall)
+                        for (tier in com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.Tier.entries) {
+                            val installed = remember(accentRevision, accentBusy) { accents.ready(this@LlmSettingsActivity, tier) }
+                            fun select() {
+                                if (installed) { chooseAccent(tier.id); accentStatus = ""; return }
+                                accentBusy = tier.id; accentStatus = "Начинаю скачивание…"
+                                scope.launch {
+                                    try {
+                                        accents.download(this@LlmSettingsActivity, tier) { text, _ -> runOnUiThread { accentStatus = text } }
+                                        chooseAccent(tier.id); accentStatus = ""
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                    catch (e: Exception) { accentStatus = "Не удалось скачать: ${e.message?.take(160)}. Осталась прежняя модель." }
+                                    finally { accentBusy = null; accentRevision++ }
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                RadioButton(selected = accentChoice == tier.id, enabled = accentBusy == null, onClick = ::select)
+                                Column(Modifier.weight(1f)) {
+                                    Text(tier.title)
+                                    Text(if (installed) tier.about.substringAfter(". ") + " Скачана." else tier.about, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (installed && accentChoice != tier.id) TextButton(enabled = accentBusy == null, onClick = {
+                                    scope.launch { withContext(Dispatchers.IO) { accents.delete(this@LlmSettingsActivity, tier) }; accentRevision++ }
+                                }) { Text("Удалить") }
+                                else if (!installed && accentChoice == tier.id && accentBusy == null) TextButton(onClick = ::select) { Text("Скачать") }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            RadioButton(selected = oldScheme, enabled = accentBusy == null, onClick = { chooseAccent(accents.OFF); accentStatus = "" })
+                            Column(Modifier.weight(1f)) {
+                                Text("Прежняя схема")
+                                Text("Silero Stress, словарь RUAccent и облачный арбитр. Нужна для сравнения.", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (accentStatus.isNotEmpty()) Text(accentStatus, style = MaterialTheme.typography.bodySmall)
+                        HorizontalDivider()
+                        if (oldScheme) {
                         Text("Каждый источник включается отдельно. По умолчанию только Silero Stress: акцентор и модель омографов на телефоне, без сети. Ударения и ё, уже написанные в книге или в словаре пользователя, сохраняются всегда.", style = MaterialTheme.typography.bodySmall)
                         Toggle("Silero Stress", sileroStress) { sileroStress = it; option(com.brahmadeo.supertonic.tts.utils.StressOptions.SILERO, it) }
                         if (!offlineReady) Text("Ресурсы Silero (ударения и словарь ё) ещё не скачаны — кнопка ниже. До скачивания эти переключатели не действуют.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         Toggle("Словарь RUAccent (179 МБ, скачивается сам по Wi-Fi)", ruaccentStress) { ruaccentStress = it; option(com.brahmadeo.supertonic.tts.utils.StressOptions.RUACCENT, it) }
                         Text("Голосует вместе с Silero: совпавшее ударение окончательное, при расхождении без арбитра — словарь RUAccent, для омографа — Silero.", style = MaterialTheme.typography.bodySmall)
+                        }
                         Toggle("Словарь имён: ударение и ё только в именах (Семен → Семён)", namesStress) { namesStress = it; option(com.brahmadeo.supertonic.tts.utils.StressOptions.NAMES, it) }
                         Text("Около 27 тысяч русских имён и отчеств из Викисловаря: ставит ударение и ё только в словах с заглавной буквы. Обычные слова (черный, ребенок) не трогает — для них «Буква ё: словарь Silero».", style = MaterialTheme.typography.bodySmall)
                         Toggle("Ударения от LLM", config.stress) { config = config.copy(stress = it); save() }
+                        if (!oldScheme) Text("От LLM берутся ударения только незнакомых имён: остальные слова решает RUAccent 2.0.", style = MaterialTheme.typography.bodySmall)
+                        if (oldScheme) {
                         Toggle("LLM-арбитр для споров и омографов", stressArbiter) { stressArbiter = it; option(com.brahmadeo.supertonic.tts.utils.StressOptions.ARBITER, it) }
                         Text("Арбитр — облачная LLM: спорное слово спрашивается дважды в разном порядке вариантов. Работает при включённой LLM-обработке и двух мнениях (Silero и RUAccent или LLM); локальная Gemma арбитром не бывает.", style = MaterialTheme.typography.bodySmall)
-                        Toggle("Буква ё: словарь Silero (черный → чёрный)", yoSilero) { yoSilero = it; option(com.brahmadeo.supertonic.tts.utils.StressOptions.YO_SILERO, it) }
+                        }
+                        Toggle(if (oldScheme) "Буква ё: словарь Silero (черный → чёрный)" else "Буква ё (черный → чёрный, все → всё по смыслу)", yoSilero) { yoSilero = it; option(com.brahmadeo.supertonic.tts.utils.StressOptions.YO_SILERO, it) }
                         Toggle("Буква ё: LLM по контексту (все/всё, узнает/узнаёт)", config.restoreYo) { config = config.copy(restoreYo = it); save() }
                         // Исправление явных ошибок в словах книги (из форка TeraTTS): каждое — свой переключатель.
                         val fixPrefs = remember { getSharedPreferences("SupertonicPrefs", 0) }
@@ -451,22 +502,22 @@ class LlmSettingsActivity : ComponentActivity() {
                         Text("Исправляется только то, что даёт слово из полного словаря (3,26 млн форм; скачивается по Wi-Fi). Слова с заглавной " +
                             "буквы (имена), короче пяти букв, односложные и слова личного словаря не трогаются; «кто-то», «юго- и северо-» остаются.",
                             style = MaterialTheme.typography.bodySmall)
-                        if (!sileroStress && !ruaccentStress && !config.stress) Text("Все источники ударений выключены: модель прочитает слова со своими догадками.", style = MaterialTheme.typography.bodySmall)
+                        if (oldScheme && !sileroStress && !ruaccentStress && !config.stress) Text("Все источники ударений выключены: модель прочитает слова со своими догадками.", style = MaterialTheme.typography.bodySmall)
                         // Switches that the current combination leaves without effect, said plainly.
                         val llmOff = config.mode == LlmMode.OFF
-                        if (!yoSilero && !namesStress && (llmOff || !config.restoreYo))
+                        if (oldScheme && !yoSilero && !namesStress && (llmOff || !config.restoreYo))
                             Text("Все источники ё выключены: книга, набранная без ё, прочитается через е (черный, ребенок). Обычно достаточно «Буква ё: словарь Silero».",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        else if (!yoSilero && namesStress)
+                        else if (oldScheme && !yoSilero && namesStress)
                             Text("ё ставится только в именах; в обычных словах (черный, ребенок) — только если её поставит LLM. Для них включите «Буква ё: словарь Silero».",
                                 style = MaterialTheme.typography.bodySmall)
-                        if (llmOff && (config.stress || config.restoreYo || stressArbiter))
+                        if (llmOff && (config.stress || config.restoreYo || (oldScheme && stressArbiter)))
                             Text("LLM-обработка выключена: «Ударения от LLM», «ё от LLM» и арбитр сейчас не действуют, работают только словари.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        if (!llmOff && stressArbiter && config.mode == LlmMode.LOCAL)
+                        if (oldScheme && !llmOff && stressArbiter && config.mode == LlmMode.LOCAL)
                             Text("Режим «Автономно: Gemma 4»: арбитр не работает (Gemma не решает споры ударений), спор решают словари.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        if (!llmOff && stressArbiter && config.mode != LlmMode.LOCAL &&
+                        if (oldScheme && !llmOff && stressArbiter && config.mode != LlmMode.LOCAL &&
                             !((sileroStress && ruaccentStress) || ((sileroStress || ruaccentStress) && config.stress)))
                             Text("Арбитру нечего решать: нужны два мнения — Silero Stress и RUAccent, или один из них вместе с «Ударения от LLM».",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -475,9 +526,9 @@ class LlmSettingsActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.bodySmall)
                         Text("Изменение настроек сбрасывает кэш подготовленного текста и аудио.", style = MaterialTheme.typography.bodySmall)
                         HorizontalDivider()
-                        Text("Локальные ресурсы", style = MaterialTheme.typography.titleLarge)
+                        if (oldScheme) Text("Локальные ресурсы", style = MaterialTheme.typography.titleLarge)
                             Text("Числа, даты, время, годы, единицы, валюты, дроби, сокращения и сноски обрабатываются на телефоне даже при выключенной LLM.")
-                            Button(enabled = !offlineBusy && !offlineReady, onClick = {
+                            if (oldScheme) Button(enabled = !offlineBusy && !offlineReady, onClick = {
                                 offlineBusy = true
                                 scope.launch {
                                     try {
@@ -583,11 +634,18 @@ class LlmSettingsActivity : ComponentActivity() {
                                 Text("Автор посередине, у персонажей книги постоянные места по разные стороны слушателя. Работает в читалках и во встроенном плеере.",
                                     style = MaterialTheme.typography.bodySmall)
                                 if (stage) {
-                                    var surround by remember { mutableStateOf(com.brahmadeo.supertonic.tts.spatial.HeadphoneScene.enabled(this@LlmSettingsActivity)) }
+                                    var surround by remember { mutableStateOf(com.brahmadeo.supertonic.tts.spatial.HeadphoneScene.prefEnabled(this@LlmSettingsActivity)) }
                                     Toggle("Объёмная сцена в наушниках", surround) { surround = it
                                         effects.edit().putBoolean(com.brahmadeo.supertonic.tts.spatial.HeadphoneScene.KEY, it).apply() }
                                     Text("Слушатель в центре: главные персонажи спереди, остальные сбоку и позади. Бинауральная обработка с измеренными откликами головы; автор звучит близко и ясно. Лучше слушать без дополнительного эффекта объёма в настройках наушников.",
                                         style = MaterialTheme.typography.bodySmall)
+                                    if (surround) {
+                                        var hpOnly by remember { mutableStateOf(com.brahmadeo.supertonic.tts.spatial.HeadphoneScene.headphonesOnly(this@LlmSettingsActivity)) }
+                                        Toggle("3D только в наушниках (авто для динамика)", hpOnly) { hpOnly = it
+                                            effects.edit().putBoolean(com.brahmadeo.supertonic.tts.spatial.HeadphoneScene.HEADPHONES_ONLY, it).apply() }
+                                        Text("На динамике телефона бинауральный 3D автоматически отключается, чтобы голос оставался чистым и плотным; при подключении наушников включается сам.",
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
                                     var width by remember { mutableStateOf(com.brahmadeo.supertonic.tts.llm.VoiceEffects.width(this@LlmSettingsActivity)) }
                                     Text("Ширина стереосцены: $width %", style = MaterialTheme.typography.titleMedium)
                                     androidx.compose.material3.Slider(value = width.toFloat(), onValueChange = { width = kotlin.math.round(it / 10f).toInt() * 10 },
@@ -756,7 +814,7 @@ class LlmSettingsActivity : ComponentActivity() {
                                     style=MaterialTheme.typography.bodySmall)
                             }
                         }
-                        if (com.brahmadeo.supertonic.tts.utils.AssetManager.isSilero(this@LlmSettingsActivity) && !com.brahmadeo.supertonic.tts.silero.SileroDownload.cis(this@LlmSettingsActivity)) {
+                        if (com.brahmadeo.supertonic.tts.utils.AssetManager.isSilero(this@LlmSettingsActivity)) {
                             Toggle("Silero: вопросительная и восклицательная интонация", sileroIntonation) {
                                 sileroIntonation = it; pausePrefs.edit().putBoolean("silero_intonation", it).apply()
                             }
@@ -835,7 +893,7 @@ class LlmSettingsActivity : ComponentActivity() {
                                 aheadMinutes=it.substringBefore(' ').toInt();pausePrefs.edit().putInt(SupertonicTTS.AHEAD_MINUTES_KEY,aheadMinutes).apply()
                             }
                             Text("Сколько звука заранее синтезировать сверх текущего места. Меньше — экономнее: при остановке или переходе по книге заготовленное не пропадает зря. 5 минут с запасом скрывают задержки LLM и синтеза.", style = MaterialTheme.typography.bodySmall)
-                            val effectiveCacheMb = com.brahmadeo.supertonic.tts.utils.SpeechCacheBudget.limit(pcmCacheMb,Runtime.getRuntime().maxMemory())/(1024*1024)
+                            val effectiveCacheMb = com.brahmadeo.supertonic.tts.utils.SpeechCacheBudget.limit(pcmCacheMb,Runtime.getRuntime().maxMemory(),com.brahmadeo.supertonic.tts.utils.SpeechCacheBudget.ram(this@LlmSettingsActivity))/(1024*1024)
                             if (effectiveCacheMb < pcmCacheMb) Text("На этом устройстве кэш ограничен до $effectiveCacheMb МБ, чтобы оставить память для синтеза и воспроизведения.", style = MaterialTheme.typography.bodySmall)
                             Text("Подготавливаются только фрагменты, уже поставленные читалкой в очередь. Пауза считается минимальной: тишина модели засчитывается.", style = MaterialTheme.typography.bodySmall)
                         }
@@ -851,6 +909,11 @@ class LlmSettingsActivity : ComponentActivity() {
                         }) { Text("Очистить кэш текста и аудио") }
                         }
                         if (section == Section.READERS) {
+                        com.brahmadeo.supertonic.tts.ui.ReadingGuardSettings()
+                        com.brahmadeo.supertonic.tts.ui.RayaSettings { apk ->
+                            if (!com.brahmadeo.supertonic.tts.readers.KoreaderInstaller.openInstaller(this@LlmSettingsActivity, apk))
+                                android.widget.Toast.makeText(this@LlmSettingsActivity, "Разрешите Skaz установку приложений и нажмите ещё раз", android.widget.Toast.LENGTH_LONG).show()
+                        }
                         var koreaderInstalled by remember { mutableStateOf(com.brahmadeo.supertonic.tts.readers.KoreaderInstaller.isInstalled(this@LlmSettingsActivity)) }
                         var koreaderBusy by remember { mutableStateOf(false) }
                         var koreaderStatus by remember { mutableStateOf("") }
@@ -1006,6 +1069,15 @@ class LlmSettingsActivity : ComponentActivity() {
                         Toggle("Уведомление с управлением всегда", panelAlways) { panelAlways = it; option(com.brahmadeo.supertonic.tts.service.ReadingControls.ALWAYS_KEY, it) }
                         Text("Смахнутое уведомление «Skaz · быстрое чтение» сразу появляется снова: управление чтением и «Умная книга» " +
                             "всегда под рукой. Батарею не тратит.", style = MaterialTheme.typography.bodySmall)
+                        val asked = remember { com.brahmadeo.supertonic.tts.bridge.BridgeAccess.list(this@LlmSettingsActivity) }
+                        if (asked.isNotEmpty()) {
+                            Text("Программы, которым открыт Skaz", style = MaterialTheme.typography.titleMedium)
+                            Text("Программа сможет узнать ваши голоса, добавить голос по записи и видеть, что и докуда прочитано через мост. Разрешайте только тем, кому доверяете.", style = MaterialTheme.typography.bodySmall)
+                            for (name in asked) {
+                                var on by remember(name) { mutableStateOf(com.brahmadeo.supertonic.tts.bridge.BridgeAccess.allowed(this@LlmSettingsActivity, name)) }
+                                Toggle(com.brahmadeo.supertonic.tts.bridge.BridgeAccess.title(this@LlmSettingsActivity, name) + " · " + name, on) { com.brahmadeo.supertonic.tts.bridge.BridgeAccess.set(this@LlmSettingsActivity, name, it); on = com.brahmadeo.supertonic.tts.bridge.BridgeAccess.allowed(this@LlmSettingsActivity, name) }
+                            }
+                        }
                         var direct by remember { mutableStateOf(pausePrefs.getBoolean(LlmPreparation.DIRECT_KEY, true)) }
                         Toggle("Не ждать LLM в читалках без очереди", direct) { direct = it; option(LlmPreparation.DIRECT_KEY, it) }
                         Text("Readest и KOReader отдают текст по одному предложению и присылают следующее только после окончания предыдущего, поэтому подготовить его заранее нельзя. Включено: такие предложения читаются сразу, без пауз: ударения и ё ставят словари (по настройкам «Ударения и буква ё»), голоса по ролям определяются по ремаркам («— ответила она», «— сказал Рогожин») и персонажам подготовленной книги. Выключено: каждое предложение ждёт LLM (лучше ударения и пунктуация, но пауза 0,5–1,5 с). Moon+ ставит текст в очередь и всегда готовится через LLM.",
@@ -1048,6 +1120,84 @@ class LlmSettingsActivity : ComponentActivity() {
         Text(label, Modifier.weight(1f).padding(end = 12.dp)); Switch(checked, change)
     }
 }
+/** ChatGPT by the user's plan. As OpenAI asks of such apps: it is plain whose plan pays and where to limit it. */
+@Composable private fun ChatGptFields(config: LlmConfig, change: (LlmConfig) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var account by remember { mutableStateOf("") }
+    var signed by remember { mutableStateOf(config.chatgptSigned) }
+    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var status by remember { mutableStateOf("") }
+    var models by remember { mutableStateOf<List<String>>(emptyList()) }
+    var revision by remember { mutableIntStateOf(0) }
+    val auto = "Экономная, выбирает Skaz"
+    LaunchedEffect(signed) { account = if (signed) withContext(Dispatchers.IO) { com.brahmadeo.supertonic.tts.llm.ChatGptPlan.account() } else "" }
+    // Список плана читается сам: иначе выбор модели стоит серым, и не видно почему.
+    LaunchedEffect(signed) {
+        if (signed) try { models = listOf(auto) + withContext(Dispatchers.IO) { LlmProviders.models(config, false, "chatgpt") } }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { status = "Список моделей не загрузился: ${e.message?.take(120) ?: "нет связи"}. Нажмите «Обновить список моделей»" }
+    }
+    fun browse(url: String) = context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+    fun attempt(what: suspend () -> Unit) {
+        job = scope.launch {
+            status = ""
+            try { what() } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (_: android.content.ActivityNotFoundException) { status = "Нет браузера, чтобы открыть страницу входа"
+            } catch (_: java.io.IOException) { status = "Нет связи с ChatGPT. Попробуйте ещё раз"
+            } catch (e: Exception) { status = e.message?.take(200) ?: "ChatGPT не ответил"
+            } finally { com.brahmadeo.supertonic.tts.service.SignInService.during(context, false); job = null }
+            // The session is written by the sign-in itself: the screen must not overwrite it with what it knew before.
+            val now = LlmSettings.load(context).chatgptSigned
+            if (now != signed) { signed = now; change(config.copy(chatgptSigned = now)) }
+        }
+    }
+    Text("ChatGPT по подписке", style = MaterialTheme.typography.titleLarge)
+    if (!signed) {
+        Text("Skaz будет готовить текст за счёт вашего плана ChatGPT, ключ API не нужен. Запросы тратят общий лимит плана. Текст книги уходит OpenAI. " +
+            "Переписку и память ChatGPT приложение не видит.", style = MaterialTheme.typography.bodySmall)
+        Button(enabled = job == null, onClick = { attempt {
+            withContext(Dispatchers.IO) {
+                val here = coroutineContext[kotlinx.coroutines.Job]
+                com.brahmadeo.supertonic.tts.llm.ChatGptPlan.signIn({ here?.isActive == false }) { url ->
+                    kotlinx.coroutines.runBlocking(Dispatchers.Main) { com.brahmadeo.supertonic.tts.service.SignInService.during(context, true); browse(url) }
+                }
+            }
+            status = "Готово. Чтобы ChatGPT отвечал первым, поставьте его в очереди серверов выше."
+        } }) { Text("Продолжить с ChatGPT") }
+        if (job != null) OutlinedButton(onClick = { job?.cancel(); job = null }) { Text("Отменить вход") }
+    } else {
+        Text("Используется план ChatGPT" + if (account.isEmpty()) "" else ": $account")
+        Button(enabled = job == null, onClick = { attempt {
+            models = listOf(auto) + withContext(Dispatchers.IO) { LlmProviders.models(config, false, "chatgpt") }
+            revision++
+            status = "Получено моделей: ${models.size - 1}"
+        } }) { Text("Обновить список моделей") }
+        Text("Для чтения и книг", style = MaterialTheme.typography.titleMedium)
+        Choice("Модель ChatGPT", config.chatgptModel.ifBlank { auto }, models, revision) { change(config.copy(chatgptModel = if (it == auto) "" else it)) }
+        Effort("Размышление", if (config.chatgptThinking) config.chatgptEffort else "none") { change(config.copy(chatgptThinking = it != "none", chatgptEffort = if (it == "none") config.chatgptEffort else it)) }
+        Text("Для чтения лучше экономная модель: ударения и роли — это много коротких запросов. Sol и Astra всегда размышляют и тратят лимит быстрее. " +
+            "Самые короткие запросы Skaz всё равно шлёт без размышления.", style = MaterialTheme.typography.bodySmall)
+        val writer = "Посильнее, выбирает Skaz"
+        Text("Для открыток и стихов", style = MaterialTheme.typography.titleMedium)
+        Choice("Модель для открыток", config.chatgptCardModel.ifBlank { writer }, if (models.isEmpty()) models else listOf(writer) + models.drop(1)) { change(config.copy(chatgptCardModel = if (it == writer) "" else it)) }
+        Effort("Размышление для открыток", config.chatgptCardEffort) { change(config.copy(chatgptCardEffort = it)) }
+        Text("Складнее всего стихи и частушки пишет Sol, хватает «Немного»: ждать около минуты. Terra быстрее, но ритм у неё хромает.", style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = { browse(com.brahmadeo.supertonic.tts.llm.ChatGptPlan.USAGE) }) { Text("Расход и лимит для Skaz") }
+        OutlinedButton(enabled = job == null, onClick = { attempt { withContext(Dispatchers.IO) { com.brahmadeo.supertonic.tts.llm.ChatGptPlan.signOut() } } }) { Text("Выйти из ChatGPT") }
+    }
+    if (job != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (status.isNotEmpty()) Text(status)
+}
+
+/** How long the model thinks before it answers. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun Effort(label: String, level: String, change: (String) -> Unit) {
+    Text(label, style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((key, name) in listOf("none" to "Без размышления", "low" to "Немного", "medium" to "Средне", "high" to "Долго")) FilterChip(level == key, { change(key) }, { Text(name) })
+    }
+}
+
 @Composable private fun Choice(label: String, selected: String, options: List<String>, revision: Int = 0,
                               format: (String) -> String = { it }, highlight: (String) -> Boolean = { false }, change: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }

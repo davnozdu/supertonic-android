@@ -14,10 +14,12 @@ import android.util.Log
  */
 /** Measured Kokoro/Silero speech at the default rate: about 55-70 ms per character. */
 private const val FILE_SPEECH_MS_PER_CHAR = 70L
-/** Highest SDK whose TTS binder protocol was checked against its framework.jar (Android 17: 26.10.2026). */
-private const val MAX_VERIFIED_SDK = 37
 
 class TtsQueueObserver(private val context: Context, private val delegate: IBinder) : Binder() {
+    companion object {
+        /** Highest SDK whose TTS binder protocol was checked against its framework.jar (Android 17: 26.10.2026). */
+        const val MAX_VERIFIED_SDK = 37
+    }
     @Volatile private var lastFileChars = 0
     @Volatile private var lastFileAt = 0L
     private val musicCallbacks = HashMap<IBinder, com.brahmadeo.supertonic.tts.music.MusicTtsCallback>()
@@ -151,7 +153,8 @@ class TtsQueueObserver(private val context: Context, private val delegate: IBind
                         val text = if (data.readInt() != 0) TextUtils.CHAR_SEQUENCE_CREATOR.createFromParcel(data)?.toString() else null
                         val mode = data.readInt()
                         if (mode != TextToSpeech.QUEUE_ADD) Log.i("TtsQueue", "flush from uid ${getCallingUid()} chars=${text?.length}")
-                        if (mode != TextToSpeech.QUEUE_ADD) com.brahmadeo.supertonic.tts.service.SleepTimer.manualResume()
+                        if (mode != TextToSpeech.QUEUE_ADD) com.brahmadeo.supertonic.tts.service.SleepTimer.readerFlush(
+                            LlmPreparation.oneAtATime(getCallingUid()) && com.brahmadeo.supertonic.tts.music.BackgroundMusic.quietMs() < 5_000L)
                         if (com.brahmadeo.supertonic.tts.service.SleepTimer.blocked) {
                             reply?.writeNoException(); reply?.writeInt(TextToSpeech.ERROR)
                             return true

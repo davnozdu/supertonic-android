@@ -7,6 +7,18 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ReplyIndexTest {
+    @Test fun coldStartDoesNotBorrowTheFirstWordFromTheFirstReplyInTheBook() {
+        val first = "Я приду домой утром"
+        val second = "Я останусь здесь одна"
+        val (codes, index) = ReplyIndex.Companion.Builder().apply {
+            add(first, listOf(VoiceRoleText(first, VoiceRole.MALE)))
+            add(second, listOf(VoiceRoleText(second, VoiceRole.FEMALE)))
+        }.export()
+        val resolved = ReplyIndex.parse(codes, index).resolve(second, emptyList()) { _, _ -> null }
+        assertEquals(listOf(VoiceRoleText(second, VoiceRole.FEMALE)), resolved)
+    }
+
+
     @Test fun startingAtADialogueParagraphKeepsItsFirstWordsBeforeTheAuthorRemark() {
         val text = "— Ну, смелее, — повторил Павел. — Загляни в пакет."
         val plan = listOf(VoiceRoleText("— Ну, смелее, ", VoiceRole.MALE, "pavel"),

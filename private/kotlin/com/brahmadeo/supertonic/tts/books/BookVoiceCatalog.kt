@@ -14,7 +14,7 @@ object BookVoiceCatalog {
         BookVoiceBundle.file(ctx, value)?.let { return it }
         val ref = BookVoiceRef.parse(value) ?: return null
         val scoped = ModelContext(ctx, ref.model)
-        if (ref.voice !in AssetManager.russianVoices(scoped)) return null
+        if (ref.voice !in AssetManager.russianVoices(scoped) && !(ref.model == AssetManager.POCKET_MODEL && com.brahmadeo.supertonic.tts.pocket.PocketCustomVoices.isCard(ref.voice))) return null
         return AssetManager.voiceFile(scoped, ref.voice).takeIf { it.isFile }
     }
     /** Resolve only existing engine voice files inside app-owned model directories. */
@@ -27,8 +27,6 @@ object BookVoiceCatalog {
             (relative.startsWith("${AssetManager.MODEL_VERSION}/tera/styles/") || relative.startsWith("${AssetManager.MODEL_VERSION}/tera/library/styles/")) &&
                 file.name == "style_ttl.npy" -> BookVoiceRef(AssetManager.TERA_MODEL, file.parentFile!!.name)
             file.parentFile == File(root, "silero-v5_5_ru") -> BookVoiceRef(AssetManager.SILERO_MODEL, file.nameWithoutExtension)
-            file.parentFile == File(root, "silero-ru-voices") -> BookVoiceRef(AssetManager.SILERO_VOICES_MODEL,file.nameWithoutExtension)
-            file.parentFile == File(root, "silero-cis_ru") -> BookVoiceRef(AssetManager.SILERO_CIS_MODEL, file.nameWithoutExtension)
             file.parentFile == File(root, "kokoro-ru-v2") -> BookVoiceRef(AssetManager.KOKORO_MODEL, file.nameWithoutExtension)
             relative.startsWith("shtorm-pocket-v2/") -> BookVoiceRef(AssetManager.POCKET_MODEL, file.nameWithoutExtension)
             else -> return null

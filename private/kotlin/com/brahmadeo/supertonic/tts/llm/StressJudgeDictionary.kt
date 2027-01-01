@@ -39,6 +39,8 @@ object StressJudgeDictionary {
             synchronized(this) { if (dictionary == null) dictionary = BinaryAccentDictionary.open(f) }
             return dictionary != null
         }
+        // RUAccent 2.0 приносит свой словарь: 179 МБ прежнего качаются только для прежней схемы.
+        if (com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.choice(ctx) != null) return false
         val metered = runCatching { (ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered }.getOrDefault(true)
         if (!metered && downloading.compareAndSet(false, true)) worker.execute {
             try { download(ctx.applicationContext) } catch (e: Exception) {

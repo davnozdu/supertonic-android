@@ -60,6 +60,7 @@ object NpuJanitor {
         if (com.brahmadeo.supertonic.tts.ambience.AmbienceGeneration.state.value.running) return
         // Audio playing from the queue: a model closed now would be reloaded under the speaker.
         if (com.brahmadeo.supertonic.tts.service.PlaybackService.playing) return
+        com.brahmadeo.supertonic.tts.SupertonicTTS.releaseIdleAudio()
         killOrphanWorker(context)
         val idle = idleFor()
         if (idle < IDLE_MS) return

@@ -62,14 +62,16 @@ internal object CloudBookCodec {
 
     private fun JSONArray.items() = (0 until length()).map { get(it) }
 
+    private val packedIndexFields = setOf("index", "beats", "offsets")
+
     /** Only known compressed indexes can be split. Arbitrary strings are never split into uploadable chunks. */
     private fun indexes(value: JSONObject, pack: Boolean): JSONObject = JSONObject().apply {
         for (key in value.keys()) {
             val child = value.get(key)
             val converted = when {
-                key in setOf("index", "beats") && pack && child is String ->
+                key in packedIndexFields && pack && child is String ->
                     JSONArray(child.chunked(448))
-                key in setOf("index", "beats") && !pack && child is JSONArray ->
+                key in packedIndexFields && !pack && child is JSONArray ->
                     child.items().joinToString("") { it as String }
                 child is JSONObject -> indexes(child, pack)
                 else -> child

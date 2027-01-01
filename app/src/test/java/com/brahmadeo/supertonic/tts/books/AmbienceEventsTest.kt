@@ -90,6 +90,22 @@ class AmbienceEventsTest {
         assertTrue(b.build().hitAll(text, emptyList()).isEmpty())
     }
 
+    @Test fun repeatedWindowCannotPlayAtAnUnmarkedOccurrence() {
+        val text = "И тут дверь хлопнула"
+        val b = EventIndex.Companion.Builder(listOf(EventIndex.Event("e1", "door slam")))
+        b.add(text, listOf("дверь хлопнула" to 0))
+        b.add(text, emptyList())
+        assertTrue(b.build().hitAll("$text. $text.", emptyList()).isEmpty())
+    }
+
+    @Test fun shortOpeningKeepsItsPositionAfterSerialization() {
+        val text = "Дверь хлопнула."
+        val b = EventIndex.Companion.Builder(listOf(EventIndex.Event("e1", "door slam")))
+        b.add(text, listOf(text to 0))
+        val hit = EventIndex.parse(b.build().toJson()).hit(text, emptyList())!!
+        assertEquals(0, hit.word)
+    }
+
     @Test fun rewrittenQuoteIsRefusedInsteadOfGuessed() {
         val words = ReplyIndex.words("Он с треском захлопнул дверь.")
         assertEquals(1, EventIndex.anchorStart(words, ReplyIndex.words("с треском захлопнул дверь")))

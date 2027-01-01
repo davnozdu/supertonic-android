@@ -96,6 +96,13 @@ object BackgroundMusic {
     private const val HOLD_AFTER_STOP_MS = 800L
     private val holdEnd = Runnable { update() }
 
+    /** Last moment a reader's speech was sounding (elapsed since it — [quietMs]). */
+    @Volatile private var lastSoundingAt = 0L
+    /** Readers' playback callbacks are observed (TtsQueueObserver knows this SDK's protocol). */
+    fun tracksReaders() = context != null && android.os.Build.VERSION.SDK_INT <= com.brahmadeo.supertonic.tts.llm.TtsQueueObserver.MAX_VERIFIED_SDK
+    fun quietMs(): Long = if (reading.playing()) 0L else if (lastSoundingAt == 0L) Long.MAX_VALUE
+        else android.os.SystemClock.uptimeMillis() - lastSoundingAt
+
     @Synchronized fun initialize(ctx: Context) {
         if (context != null) return
         context = ctx.applicationContext
@@ -104,6 +111,7 @@ object BackgroundMusic {
     }
     fun enqueue(ctx: Context, owner: Any, id: String?, flush: Boolean, text: String? = null): Long {
         initialize(ctx)
+        cancelCocoon()
         if (flush) scenes.keys.removeAll { it.first === owner }
         scenes[owner to id] = com.brahmadeo.supertonic.tts.ambience.AmbienceScenes.tag(ctx, owner, text, flush)
         return reading.enqueue(owner, id, flush).also { refresh() }
@@ -128,6 +136,7 @@ object BackgroundMusic {
         speaking = false; handler.post(shape)
         val was = reading.playing()
         reading.finish(owner,id,wasStarted)
+        if (was) lastSoundingAt = android.os.SystemClock.uptimeMillis()
         if (was && !reading.playing()) handler.post {
             gapUntil = android.os.SystemClock.uptimeMillis() + GAP_MS
             handler.removeCallbacks(gapEnd); handler.postDelayed(gapEnd, GAP_MS)
@@ -139,6 +148,9 @@ object BackgroundMusic {
      * wait for their own «playing» call (or, with an older plugin, a few seconds), so they come with the words. */
     fun hold(ctx: Context, ms: Long, owner: Any? = null, text: String? = null, fileMode: Boolean = false) {
         initialize(ctx)
+        // A sentence asked for ahead just before the sleep timer paused the reader: the background goes on dissolving.
+        if (cocoonActive() && com.brahmadeo.supertonic.tts.service.SleepTimer.blocked) return
+        cancelCocoon()
         val tag = if (owner != null) com.brahmadeo.supertonic.tts.ambience.AmbienceScenes.tag(ctx, owner, text) else null
         handler.post {
             if (owner != null && tag != null) {
@@ -186,7 +198,10 @@ object BackgroundMusic {
             context?.let { com.brahmadeo.supertonic.tts.ambience.AmbienceScenes.trace(it, "playing: held cues released") }
         }
     }
+    /** The reader's connection is gone for good. */
+    fun forget(owner: Any) { stop(owner); rates.remove(owner) }
     fun stop(owner: Any) {
+        if (reading.playing()) lastSoundingAt = android.os.SystemClock.uptimeMillis()
         reading.stop(owner)
         scenes.keys.removeAll { it.first === owner } // utterances that will never sound
         startedNotes.keys.removeAll { it.first === owner }
@@ -209,8 +224,53 @@ object BackgroundMusic {
             update()
         }
     }
+    @Volatile private var cocoonUntil = 0L
+    private var cocoonTotalMs = 0L
+    private var cocoonFrom = 0f
+    private val cocoonTick = object : Runnable {
+        override fun run() {
+            if (!cocoonActive()) { reading.stopTts(); update(); return }
+            updateVolume()
+            com.brahmadeo.supertonic.tts.ambience.AmbiencePlayer.refreshVolumes()
+            handler.postDelayed(this, 1000L)
+        }
+    }
+
+    /** «Кокон после паузы»: звучащий сейчас фон не обрывается вместе с голосом, а растворяется за [durationMs] от
+     * уровня [from]. Возвращает false, если фон и так молчит. Только главный поток. */
+    fun sleepCocoonTail(durationMs: Long, from: Float): Boolean {
+        val music = prepared && target > 0f && runCatching { player?.isPlaying == true }.getOrDefault(false)
+        if (!music && !com.brahmadeo.supertonic.tts.ambience.AmbiencePlayer.sounding) return false
+        cocoonTotalMs = durationMs.coerceIn(10_000L, 300_000L)
+        cocoonFrom = from.coerceIn(0f, 1f)
+        cocoonUntil = android.os.SystemClock.uptimeMillis() + cocoonTotalMs
+        handler.removeCallbacks(cocoonTick)
+        handler.post(cocoonTick)
+        return true
+    }
+
+    fun cocoonActive() = cocoonUntil > android.os.SystemClock.uptimeMillis()
+
+    /** Кокон кончился или прерван: фон молчит, пока чтение не начнётся снова ([cancelCocoon]). Обычную громкость сразу
+     * возвращать нельзя — затухающий плеер успел бы громко прозвучать. */
+    private fun endCocoon() { if (cocoonUntil != 0L) cocoonUntil = 1L; handler.removeCallbacks(cocoonTick) }
+
+    /** Чтение началось снова: оно звучит с обычной громкостью и не обрывается по окончании кокона. */
+    private fun cancelCocoon() {
+        if (cocoonUntil == 0L) return
+        cocoonUntil = 0L
+        handler.removeCallbacks(cocoonTick)
+        refreshVolume()
+    }
+
+    internal fun cocoonGain(): Float {
+        val until = cocoonUntil
+        return if (until == 0L) 1f else cocoonLevel(until - android.os.SystemClock.uptimeMillis(), cocoonTotalMs, cocoonFrom)
+    }
+
     fun stopTts() {
         handler.post {
+            endCocoon()
             pendingTag.values.forEach { handler.removeCallbacks(it.release) }; pendingTag.clear()
             handler.removeCallbacks(speechEnd)
             speaking = false
@@ -218,9 +278,11 @@ object BackgroundMusic {
         }
         reading.stopTts(); currentTension = 0; endGap(); refresh()
     }
-    fun app(ctx: Context, playing: Boolean, voiceTest: Boolean = false) { initialize(ctx); reading.app(playing,voiceTest); if (!playing || voiceTest) endGap(); refresh() }
+    fun app(ctx: Context, playing: Boolean, voiceTest: Boolean = false) { initialize(ctx); if (playing) cancelCocoon(); reading.app(playing,voiceTest); if (!playing || voiceTest) endGap(); refresh() }
     private fun endGap() { handler.post { gapUntil = 0L; holdUntil = 0L; handler.removeCallbacks(gapEnd); handler.removeCallbacks(holdEnd) } }
     fun volumePreview(percent: Int) { handler.post { previewVolume = percent.coerceIn(0,100); updateVolume() } }
+    /** Refreshes music and ambience volumes (used during SleepTimer fade-out). */
+    fun refreshVolume() { handler.post { updateVolume(); com.brahmadeo.supertonic.tts.ambience.AmbiencePlayer.refreshVolumes() } }
     internal data class Snapshot(val reading: Boolean,val prepared: Boolean,val playing: Boolean,val looping: Boolean,val position: Int)
     internal suspend fun snapshot(): Snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
         Snapshot(reading.playing(),prepared,runCatching { prepared && player?.isPlaying==true }.getOrDefault(false),
@@ -242,7 +304,8 @@ object BackgroundMusic {
     private fun updateVolume() { if (prepared) runCatching {
         val breathe = prefs?.let { com.brahmadeo.supertonic.tts.ambience.AmbienceSettings.breathe(it) } == true
         val g = (kotlin.math.sqrt(level) * volume() * (if (breathe) duck else 1f) * com.brahmadeo.supertonic.tts.ambience.AmbiencePlayer.chapterGain() *
-            com.brahmadeo.supertonic.tts.ambience.AmbiencePlayer.beatGain(music = true)).coerceAtMost(1f)
+            com.brahmadeo.supertonic.tts.ambience.AmbiencePlayer.beatGain(music = true) *
+            com.brahmadeo.supertonic.tts.service.SleepTimer.backgroundGain() * cocoonGain()).coerceAtMost(1f)
         player?.setVolume(g, g)
     } }
 
@@ -383,12 +446,15 @@ object BackgroundMusic {
         val ctx = context ?: return
         // A scene with location sounds: they play, the music waits (keeps its place in the track).
         val now = android.os.SystemClock.uptimeMillis()
-        val active = reading.playing() || now < holdUntil
+        com.brahmadeo.supertonic.tts.service.SleepTimer.noteSounding(ctx, reading.playing() || now < holdUntil || now < gapUntil)
+        val cocoon = cocoonActive()
+        val active = reading.playing() || now < holdUntil || cocoon
         val placed = scene?.takeIf { prefs?.let { com.brahmadeo.supertonic.tts.ambience.AmbienceSettings.enabled(it) } == true }
         val P = com.brahmadeo.supertonic.tts.ambience.ScenePacing
         // «Живой фон места»: при нагнетании (уровень ≥ 2) место звучит своей «тревожной» записью — гроза разрастается,
-        // толпа волнуется; при спаде возвращается обычная. Переход — обычный плавный кроссфейд сцен.
-        val located = placed?.let { p0 -> p0.tense?.takeIf { (tension ?: 0) >= 2 && prefs?.let { P.tenseClips(it) } == true } ?: p0 }
+        // толпа волнуется; в режиме «Домашний уют» / «Умный сон» оставляем спокойную запись.
+        val cozy = com.brahmadeo.supertonic.tts.service.SleepTimer.isCozyActive()
+        val located = placed?.let { p0 -> p0.tense?.takeIf { !cozy && (tension ?: 0) >= 2 && prefs?.let { P.tenseClips(it) } == true } ?: p0 }
         // Outside scenes, with the music on: the book's music of this mood instead of the track. Its clips are at
         // −14 LUFS with the +10 dB headroom of the player, so it plays 10 dB under the music slider to match the tracks.
         val moodOn = enabled() && prefs?.let { com.brahmadeo.supertonic.tts.ambience.AmbienceSettings.moodMusic(it) } == true
@@ -442,7 +508,7 @@ object BackgroundMusic {
             loadedSource = ""
         }
         val held = android.os.SystemClock.uptimeMillis() < holdUntil
-        if (!enabled() || !(reading.playing() || held) || track.isEmpty()) {
+        if (!enabled() || !(reading.playing() || held || cocoon) || track.isEmpty()) {
             // Between two utterances of the same reading: keep playing until the gap ends.
             if (enabled() && track.isNotEmpty() && android.os.SystemClock.uptimeMillis() < gapUntil) return
             if (prepared && player?.isPlaying == true) fadeTo(0f, QUICK_FADE_MS)
@@ -506,4 +572,10 @@ object BackgroundMusic {
         prepared = false
         seeking = false
     }
+}
+
+/** Level of the dissolving background [leftMs] before its end: from [from] smoothly to nothing. */
+internal fun cocoonLevel(leftMs: Long, totalMs: Long, from: Float): Float {
+    val frac = if (totalMs <= 0L) 0f else (leftMs.toFloat() / totalMs).coerceIn(0f, 1f)
+    return from * frac * frac
 }

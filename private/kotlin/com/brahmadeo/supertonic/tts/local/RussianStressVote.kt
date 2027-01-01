@@ -71,6 +71,7 @@ object RussianStressVote {
     /** No LLM: the two dictionaries alone. Words already marked in [text] (book, lexicon, names, an imported
      * dictionary) stay. */
     fun offline(ctx: Context, text: String): String {
+        com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.mark(ctx, text)?.let { return it }
         val silero = sileroEnabled(ctx)
         val ready = dictionaryReady(ctx)
         if (!silero && !ready) return text

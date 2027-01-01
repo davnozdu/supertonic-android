@@ -15,6 +15,9 @@ object FreesoundBank {
     /** Сколько найденных записей качать одновременно. */
     private const val PARALLEL = 3
     private const val DAY = 86_400_000L
+    /** После сбоя загрузки или подготовки (сеть, нехватка памяти, 429 у CDN) то же место снова ищется через час,
+     * а не через сутки: это не «подходящей записи нет». */
+    private const val RETRY = 3_600_000L
     private var lastSearch = 0L
     @Volatile private var blockedUntil = 0L
     private val lock = Any()
@@ -77,6 +80,8 @@ object FreesoundBank {
         if (!allowNetwork || System.currentTimeMillis() < blockedUntil) return null
         if (row != null && row.optString("status") == "no_confident_match" &&
             System.currentTimeMillis() - row.optLong("checked") < DAY) return null
+        if (row != null && row.optString("status") == "retry_later" &&
+            System.currentTimeMillis() - row.optLong("checked") < RETRY) return null
         val apiKey = FreesoundSettings.key(context).takeIf { it.isNotBlank() } ?: return null
         val query = if (music) MusicMatch.query(prompt) ?: return null else if (event) FreesoundMatch.queries(kind, prompt).first() else {
             // Место, а не погода: раньше «wind at the window» давал запрос «wind ambience» и комната не находилась.
@@ -143,9 +148,12 @@ object FreesoundBank {
             reuse(context, key, prompt, kind, picks, event, music)?.let { return it }
             val pool = java.util.concurrent.Executors.newFixedThreadPool(picks.size) { r -> Thread(r, "freesound-get").apply { isDaemon = true } }
             val downloads = picks.map { selected -> pool.submit<File> { download(context, selected, cancelled) } }
+            // Сбой не по содержанию записи (сеть, память, отмена) не даёт права запомнить «подходящей нет» на сутки.
+            var failed = false
+            var stopped = false
             try {
             for ((index, selected) in picks.withIndex()) {
-                if (cancelled() || !FreesoundSettings.enabled(context)) break
+                if (cancelled() || !FreesoundSettings.enabled(context)) { stopped = true; break }
                 var file: File? = null
                 try {
                     val source = try { downloads[index].get() } catch (e: java.util.concurrent.ExecutionException) { throw (e.cause ?: e) }
@@ -182,6 +190,7 @@ object FreesoundBank {
                     file?.delete(); throw e
                 } catch (e: Exception) {
                     file?.delete()
+                    failed = true
                     Log.w("Ambience", "found clip rejected: ${e.javaClass.simpleName}: ${e.message}; next")
                     // Сеть пропала — остальные записи тоже не скачаются: выходим, место сгенерируется.
                     if (e is java.net.UnknownHostException || e is java.net.ConnectException) break
@@ -193,8 +202,9 @@ object FreesoundBank {
                 Thread { for (d in downloads) runCatching { d.get(90, java.util.concurrent.TimeUnit.SECONDS)?.delete() } }
                     .apply { isDaemon = true; name = "freesound-cleanup" }.start()
             }
+            if (stopped || cancelled()) return null
             remember(context, key, JSONObject().put("checked", System.currentTimeMillis())
-                .put("status", "no_confident_match"))
+                .put("status", if (failed) "retry_later" else "no_confident_match"))
             return null
         } catch (e: InterruptedException) {
             throw e

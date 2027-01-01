@@ -15,7 +15,10 @@ class PocketEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
     /** «8 бит»: главный граф int8 (быстрее, на слух почти не отличается). */
     val int8: Boolean = PocketDownload.int8Enabled(context, slow),
     /** «Качество звука»: шагов потоковой головы на кадр (1 — как было; 2 и 4 чище и медленнее, форк TeraTTS 1.24). */
-    val steps: Int = steps(context)) : AutoCloseable {
+    val steps: Int = steps(context),
+    /** Skaz C engine instead of ONNX Runtime for the main transformer and the flow head (see PocketDownload.cEnabled). */
+    val cEngine: Boolean = PocketDownload.cEnabled(context, slow, int8),
+    val fastDecoder: Boolean = PocketDownload.fastDecoder(context)) : AutoCloseable {
     companion object {
         const val TEMPERATURE = "shtorm_temperature"
         fun temperature(context: Context) = context.getSharedPreferences("SupertonicPrefs", 0).getFloat(TEMPERATURE, .3f).coerceIn(.1f, .8f)
@@ -62,9 +65,9 @@ class PocketEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
         try {
             // Кэш голосов (.cache) зависит от весов: у 8-битного графа — своя папка, чтобы не смешивать состояния.
             val voices = if (int8) File(root, "int8").apply { mkdirs() } else root
-            val engine=native ?: NativePocketTts(root.path,voices.path,if (int8) "int8" else "fp32",temperature,steps,
+            val engine=native ?: NativePocketTts(root.path,voices.path,(if (int8) "int8" else "fp32")+(if (cEngine) "+c" else "")+(if (fastDecoder) "+d" else ""),temperature,steps,
                 // Added silence belongs to the Kotlin policy below, which can change without reloading weights.
-                threads,0,50).also { native=it; Log.i("PocketTTS","Runtime loaded threads=$threads slow=$slow int8=$int8 steps=$steps") }
+                threads,0,50).also { native=it; Log.i("PocketTTS","Runtime loaded threads=$threads slow=$slow int8=$int8 steps=$steps c=$cEngine decoder=$fastDecoder") }
             val output=ByteArrayOutputStream()
             val start=android.os.SystemClock.elapsedRealtime()
             for(chunk in PocketText.chunks(text)) {
@@ -86,7 +89,10 @@ class PocketEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
                 val bright = prefs.getFloat(BRIGHTNESS, 0f).coerceIn(0f, 12f)
                 if (bright >= .1f) com.brahmadeo.supertonic.tts.utils.HighShelf(bright, 3000f, 24000f).let { f -> frames.forEach(f::process) }
                 // Normalize a bounded phrase consistently; never hard-clip the common 2.5x gain.
-                val safeGain=com.brahmadeo.supertonic.tts.utils.SpeechLoudness.scale(frames,gain,prefs.getBoolean("voice_loudness_normalization",true))
+                val safeGain=com.brahmadeo.supertonic.tts.utils.SpeechLoudness.scale(
+                    frames, gain, prefs.getBoolean("voice_loudness_normalization", true),
+                    if (com.brahmadeo.supertonic.tts.utils.DiagLog.verbose) java.io.File(voiceFile).nameWithoutExtension else null
+                )
                 val phrase = ByteArrayOutputStream(count * 2)
                 for(samples in frames) {
                     if(SupertonicTTS.isCancelled()) return ByteArray(0)

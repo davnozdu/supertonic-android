@@ -11,13 +11,6 @@ object BookVoiceAssign {
         "ru_m1" to "m", "ru_m5" to "m",
         "ru_f1" to "f", "ru_f2" to "f",
         "aidar" to "m", "eugene" to "m", "kseniya" to "f", "baya" to "f", "xenia" to "f",
-        "ru_alexandr" to "m", "ru_bogdan" to "m", "ru_dmitriy" to "m", "ru_gamat" to "m", "ru_igor" to "m",
-        "ru_marat" to "m", "ru_roman" to "m", "ru_safarhuja" to "m", "ru_eduard" to "m", "ru_miyau" to "m",
-        "ru_onaoy" to "m", "ru_sibday" to "m",
-        "ru_aigul" to "f", "ru_albina" to "f", "ru_alfia" to "f", "ru_alfia2" to "f", "ru_ekaterina" to "f",
-        "ru_vika" to "f", "ru_karina" to "f", "ru_kejilgan" to "f", "ru_kermen" to "f", "ru_nurgul" to "f",
-        "ru_oksana" to "f", "ru_ramilia" to "f", "ru_saida" to "f", "ru_zara" to "f", "ru_zhadyra" to "f",
-        "ru_zhazira" to "f", "ru_zinaida" to "f",
         "pack_anton" to "m", "pack_eugene" to "m", "pack_igor" to "m", "pack_kluvin" to "m", "pack_livanov" to "m", "pack_marcus" to "m", "pack_mario" to "m", "pack_maxim" to "m", "pack_pavel" to "m", "pack_stanislav" to "m", "pack_vasko" to "m", "pack_yurski" to "m",
         // Kokoro and Shtorm PocketTTS
         "dima" to "m", "masha" to "f", "sveta" to "f",

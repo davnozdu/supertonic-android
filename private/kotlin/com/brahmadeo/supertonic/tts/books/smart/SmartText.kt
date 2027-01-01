@@ -32,6 +32,28 @@ data class SmartText(val title: String, val author: String, val sections: List<S
         return sec.paragraphs.take(count).filter { it.isNotBlank() }.joinToString("\n")
     }
 
+    /** Text across sections for global paragraphs `[from .. to]` (inclusive). */
+    fun rangeText(from: Int, to: Int): String {
+        if (sections.isEmpty() || paragraphs <= 0) return ""
+        val lo = from.coerceIn(0, paragraphs - 1)
+        val hi = to.coerceIn(lo, paragraphs - 1)
+        val s0 = sectionOf(lo)
+        val s1 = sectionOf(hi)
+        val out = StringBuilder()
+        for (s in s0..s1) {
+            val sec = sections[s]
+            val pStart = (lo - starts[s]).coerceAtLeast(0)
+            val pEnd = (hi - starts[s]).coerceAtMost(sec.paragraphs.lastIndex)
+            if (pEnd < pStart) continue
+            val chunk = sec.paragraphs.subList(pStart, pEnd + 1).filter { it.isNotBlank() }.joinToString("\n")
+            if (chunk.isBlank()) continue
+            if (out.isNotEmpty()) out.append("\n\n")
+            if (s1 > s0 && sec.title.isNotBlank()) out.append("— ").append(sec.title).append(" —\n")
+            out.append(chunk)
+        }
+        return out.toString()
+    }
+
     /** Fingerprint → global paragraph. A sentence met in two paragraphs points nowhere (-1). */
     fun fingerprints(): Map<Long, Int> {
         val index = HashMap<Long, Int>()

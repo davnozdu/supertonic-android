@@ -44,6 +44,20 @@ class SpeechAudioCacheTest {
         assertEquals(7L,cache.get("a")!!.retainedBytes)
         assertEquals(1,cache.get("a")!!.entries)
     }
+    @Test fun replacingAheadAudioUpdatesBudgetAndOwnership() {
+        val cache = SpeechAudioCache()
+        cache.put("x", ByteArray(4), 20, true, "old")
+        cache.put("x", ByteArray(7), 20, true, "new")
+        cache.releaseAhead("old")
+        assertEquals(7L, cache.status().aheadBytes)
+        cache.releaseAhead("new")
+        assertEquals(0L, cache.status().aheadBytes)
+        cache.get("x", consumeAhead = false)
+        assertEquals(7L, cache.status().aheadBytes)
+        cache.put("x", ByteArray(3), 20)
+        assertEquals(0L, cache.status().aheadBytes)
+    }
+
     @Test fun evictionUsesByteBudgetAndRecentAccess() {
         val cache=SpeechAudioCache()
         cache.put("a",ByteArray(4),8);cache.put("b",ByteArray(4),8)
@@ -65,5 +79,25 @@ class SpeechAudioCacheTest {
         assertNull(cache.get("1"));assertEquals(2,cache.get("2")!!.entries)
         cache.clear();assertNull(cache.get("2"))
         cache.put("new",ByteArray(1),100);assertEquals(1L,cache.get("new")!!.retainedBytes)
+    }
+
+    @Test fun heardAudioIsKeptForAFewMinutesOnlyAndTheAudioAheadStays() {
+        val cache = SpeechAudioCache()
+        cache.put("next", ByteArray(50), 1000, preparedAhead = true, playedLimitBytes = 30)
+        repeat(10) { cache.put("heard$it", ByteArray(10), 1000, playedLimitBytes = 30) }
+        val status = cache.status()
+        assertEquals(80L, status.retainedBytes)
+        assertEquals(50L, status.aheadBytes)
+        assertNotNull(cache.get("heard9", consumeAhead = false))
+        assertNull(cache.get("heard0"))
+    }
+
+    @Test fun leavingTheWindowIsNoMemoryShortage() {
+        assertEquals(MemoryPressure.NONE, MemoryPressure.of(20))   // TRIM_MEMORY_UI_HIDDEN
+        assertEquals(MemoryPressure.LIGHT, MemoryPressure.of(5))
+        assertEquals(MemoryPressure.HEAVY, MemoryPressure.of(10))
+        assertEquals(MemoryPressure.HEAVY, MemoryPressure.of(15))
+        assertEquals(MemoryPressure.HEAVY, MemoryPressure.of(40))
+        assertEquals(MemoryPressure.HEAVY, MemoryPressure.of(80))
     }
 }

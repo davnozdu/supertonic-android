@@ -1,6 +1,7 @@
 package com.brahmadeo.supertonic.tts.books.cloud
 
 import android.os.SystemClock
+import com.brahmadeo.supertonic.tts.llm.GeminiApi
 import com.brahmadeo.supertonic.tts.llm.LlmConfig
 import com.brahmadeo.supertonic.tts.llm.LlmProviders
 import com.brahmadeo.supertonic.tts.llm.cloudOrder
@@ -16,9 +17,12 @@ internal object CloudContributionAccess {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Evidence>?) = size > 8
     }
 
-    /** Only known paid hosted paths are eligible. DNS names that happen to be remote do not qualify. */
+    /** Only known hosted paths are eligible. DNS names that happen to be remote do not qualify.
+     * Gemini qualifies only with a model of version 4 and newer ([GeminiApi.contributor]): older ones may still prepare
+     * books on the phone, but their markup is not sent to the shared base. */
     private fun credentials(config: LlmConfig, provider: String): Pair<String, String>? = when (provider) {
         "deepseek" -> (config.deepseekModel to config.deepseekKey)
+        "gemini" -> if (GeminiApi.contributor(config.geminiModel)) config.geminiModel to config.geminiKey else null
         "ollama" -> {
             val url = runCatching { URI(config.ollamaEndpoint) }.getOrNull()
             if (url?.scheme == "https" && url.host.equals("ollama.com", true) &&
@@ -49,7 +53,10 @@ internal object CloudContributionAccess {
                 val response = LlmProviders.cloudRequest(config.withCloudThinking(false),
                     """Верни JSON {"probe":"$nonce"}.""", "Верни только JSON.",
                     JSONObject("""{"type":"object","properties":{"probe":{"type":"string"}},"required":["probe"]}"""),
-                    gemini = false, tokens = 96, deadlineMs = 10_000, cancellation = cancel, provider = provider)
+                    // Модели Ollama с обязательным размышлением (gpt-oss: минимум «low») тратят токены ответа на мысли:
+                    // при 96 токенах ответ может оборваться (done_reason=length), и платный участник считается «не подтверждён».
+                    // Лимит — потолок, а не расход: короткий ответ без размышления стоит столько же.
+                    gemini = provider == "gemini", tokens = 1024, deadlineMs = 20_000, cancellation = cancel, provider = provider)
                 val from = response.indexOf('{')
                 val end = response.lastIndexOf('}')
                 from >= 0 && end > from && JSONObject(response.substring(from, end + 1)).optString("probe") == nonce

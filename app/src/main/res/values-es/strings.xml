@@ -101,14 +101,4 @@
     <string name="notif_paused">En pausa</string>
 
     <!-- Voices -->
-    <string name="voice_m1">Alex - Animado, Optimista</string>
-    <string name="voice_m2">James - Profundo, Calmado</string>
-    <string name="voice_m3">Robert - Refinado, Autoritario</string>
-    <string name="voice_m4">Sam - Suave, Amigable</string>
-    <string name="voice_m5">Daniel - Cálido, Relajante</string>
-    <string name="voice_f1">Sarah - Calmada, Compuesta</string>
-    <string name="voice_f2">Lily - Brillante, Alegre</string>
-    <string name="voice_f3">Jessica - Profesional, Clara</string>
-    <string name="voice_f4">Olivia - Nítida, Segura</string>
-    <string name="voice_f5">Emily - Amable, Gentil</string>
 </resources>

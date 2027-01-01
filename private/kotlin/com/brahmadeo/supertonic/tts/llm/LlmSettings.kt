@@ -13,7 +13,7 @@ import javax.crypto.spec.GCMParameterSpec
 enum class LlmMode(val title: String) {
     OFF("Выключено"), AUTO("Авто: облако → Gemma 4"), OLLAMA("Ollama Cloud"),
     GEMINI("Gemini"), DEEPSEEK("DeepSeek"), APINEX("APInex"), TOKENHARBOR("TokenHarbor"),
-    CUSTOM("Свой сервер (OpenAI-совместимый)"), LOCAL("Автономно: Gemma 4")
+    CHATGPT("ChatGPT по подписке"), CUSTOM("Свой сервер (OpenAI-совместимый)"), LOCAL("Автономно: Gemma 4")
 }
 
 data class LlmConfig(
@@ -36,6 +36,15 @@ data class LlmConfig(
     val tokenharborKey: String = "",
     val tokenharborThinking: Boolean = false,
     val preferTokenharbor: Boolean = false,
+    /** ChatGPT by the user's plan ([ChatGptPlan]): signed in; an empty model is chosen by Skaz. The session itself is not here. */
+    val chatgptSigned: Boolean = false,
+    val chatgptModel: String = "",
+    val chatgptThinking: Boolean = false,
+    /** How long it thinks when it does: low, medium or high. */
+    val chatgptEffort: String = "medium",
+    /** The same for the texts of cards: few requests, every line is heard. An empty model is chosen by Skaz; «none» — no thinking. */
+    val chatgptCardModel: String = "",
+    val chatgptCardEffort: String = "low",
     /** Свой OpenAI-совместимый сервер: адрес вида https://host/v1, ключ (может быть пустым) и модель. */
     val customEndpoint: String = "",
     val customKey: String = "",
@@ -61,7 +70,7 @@ data class LlmConfig(
 /** Все облачные серверы, которые умеет приложение, с названиями для настроек. */
 val CLOUD_TITLES: Map<String, String> = linkedMapOf(
     "ollama" to "Ollama Cloud", "gemini" to "Gemini", "deepseek" to "DeepSeek",
-    "apinex" to "APInex", "tokenharbor" to "TokenHarbor", "custom" to "Свой сервер"
+    "apinex" to "APInex", "tokenharbor" to "TokenHarbor", "custom" to "Свой сервер", "chatgpt" to "ChatGPT по подписке"
 )
 
 /** Cloud providers in the order they are tried: the chosen one (manual mode), then the queue from the settings
@@ -76,6 +85,7 @@ fun LlmConfig.cloudOrder(): List<String> {
         LlmMode.APINEX -> "apinex"
         LlmMode.TOKENHARBOR -> "tokenharbor"
         LlmMode.CUSTOM -> "custom"
+        LlmMode.CHATGPT -> "chatgpt"
         else -> null
     }
     val queue = priority.map { it.trim() }.filter { it.isNotEmpty() && CLOUD_TITLES.containsKey(it) }
@@ -90,6 +100,7 @@ fun LlmConfig.cloudReady(provider: String): Boolean = when (provider) {
     "deepseek" -> deepseekKey.isNotBlank() && deepseekModel.isNotBlank()
     "apinex" -> apinexKey.isNotBlank() && apinexModel.isNotBlank()
     "tokenharbor" -> tokenharborKey.isNotBlank() && tokenharborModel.isNotBlank()
+    "chatgpt" -> chatgptSigned
     // У своего сервера ключ не обязателен: локальный сервер часто работает без него.
     "custom" -> customEndpoint.isNotBlank() && customModel.isNotBlank()
     else -> false
@@ -98,7 +109,7 @@ fun LlmConfig.cloudReady(provider: String): Boolean = when (provider) {
 /** The same reasoning switch for every cloud provider. */
 fun LlmConfig.withCloudThinking(enabled: Boolean) =
     copy(ollamaThinking = enabled, geminiThinking = enabled, deepseekThinking = enabled, apinexThinking = enabled,
-        tokenharborThinking = enabled, customThinking = enabled)
+        tokenharborThinking = enabled, customThinking = enabled, chatgptThinking = enabled)
 
 object LlmSettings {
     private const val PREFS = "llm_settings"
@@ -144,6 +155,13 @@ object LlmSettings {
         }
     }.getOrDefault("")
 
+    internal fun chatGptSession(context: Context): String =
+        decrypt(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("chatgpt_session", "")!!)
+    /** commit: a used refresh token must never come back after a crash. */
+    internal fun saveChatGptSession(context: Context, session: String, signed: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("chatgpt_session", encrypt(session)).putBoolean("chatgpt_signed", signed).commit()
+    }
+
     fun load(context: Context): LlmConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         return LlmConfig(
@@ -163,6 +181,9 @@ object LlmSettings {
             tokenharborKey = decrypt(p.getString("tokenharbor_key", "")!!),
             tokenharborThinking = p.getBoolean("tokenharbor_thinking", false),
             preferTokenharbor = p.getBoolean("prefer_tokenharbor", false),
+            chatgptSigned = p.getBoolean("chatgpt_signed", false), chatgptModel = p.getString("chatgpt_model", "")!!,
+            chatgptThinking = p.getBoolean("chatgpt_thinking", false), chatgptEffort = p.getString("chatgpt_effort", "medium")!!,
+            chatgptCardModel = p.getString("chatgpt_card_model", "")!!, chatgptCardEffort = p.getString("chatgpt_card_effort", "low")!!,
             customEndpoint = p.getString("custom_endpoint", "")!!,
             customKey = decrypt(p.getString("custom_key", "")!!),
             customModel = p.getString("custom_model", "")!!,
@@ -202,6 +223,8 @@ object LlmSettings {
             .putBoolean("apinex_thinking", c.apinexThinking).putBoolean("prefer_apinex", c.preferApinex)
             .putString("tokenharbor_model", c.tokenharborModel.trim()).putString("tokenharbor_key", encrypt(c.tokenharborKey.trim()))
             .putBoolean("tokenharbor_thinking", c.tokenharborThinking).putBoolean("prefer_tokenharbor", c.preferTokenharbor)
+            .putString("chatgpt_model", c.chatgptModel.trim()).putBoolean("chatgpt_thinking", c.chatgptThinking)
+            .putString("chatgpt_effort", c.chatgptEffort).putString("chatgpt_card_model", c.chatgptCardModel.trim()).putString("chatgpt_card_effort", c.chatgptCardEffort)
             .putString("custom_endpoint", c.customEndpoint.trim().trimEnd('/')).putString("custom_key", encrypt(c.customKey.trim()))
             .putString("custom_model", c.customModel.trim())
             .putBoolean("custom_thinking", c.customThinking).putBoolean("prefer_custom", c.preferCustom)

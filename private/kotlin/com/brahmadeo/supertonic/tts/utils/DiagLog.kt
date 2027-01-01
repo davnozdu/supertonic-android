@@ -15,6 +15,14 @@ object DiagLog {
         val prefs = ctx.getSharedPreferences("SupertonicPrefs", 0)
         if (prefs.getBoolean("verbose_logs", false)) verbose = true
         if (prefs.getBoolean("diag_files", false)) files = true
+        if (DebugLog.enabled(ctx)) { verbose = true; files = true }
+    }
+    /** «Отладка»: the debug log turns on the detailed traces and the diagnostic files; switched off, the prefs decide. */
+    fun debug(ctx: Context, on: Boolean) {
+        if (on) { verbose = true; files = true; return }
+        verbose = false
+        files = false
+        init(ctx)
     }
     fun i(tag: String, message: String) { if (verbose) Log.i(tag, message) }
 }

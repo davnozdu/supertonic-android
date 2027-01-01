@@ -46,6 +46,10 @@ internal object ClipLevel {
         return out to d.rate
     }
 
+    /** Стерео клипа (до [seconds]) и его частота: сборка аудиооткрытки сводит звук сама. */
+    fun stereo(source: File, seconds: Double, cancelled: () -> Boolean): Pair<FloatArray, Int>? =
+        AudioPreparationSlots.run(cancelled) { decode(source, 0.0, seconds, cancelled)?.let { it.pcm to it.rate } }
+
     /** Интегральная громкость клипа (LUFS) по первым [seconds] секундам; null — не удалось декодировать. */
     fun loudness(source: File, seconds: Double = 60.0): Double? {
         val d = decode(source, 0.0, seconds) { false } ?: return null

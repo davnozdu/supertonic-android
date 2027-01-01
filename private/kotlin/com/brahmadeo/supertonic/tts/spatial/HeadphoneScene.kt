@@ -54,7 +54,28 @@ object HeadphoneScene {
         if (SteamAudio.enabled(ctx)) runCatching { SteamAudio.applyHead(ctx); SteamSpeech(rate, room(ctx), authorFront(ctx), early(ctx), late(ctx), asmr(ctx)) }.getOrNull()?.takeIf { it.ok }?.let { return it }
         return BinauralSpeech(bank(ctx), rate, room(ctx), early(ctx), late(ctx))
     }
-    fun enabled(ctx: Context) = ctx.getSharedPreferences("SupertonicPrefs", 0).let { it.getBoolean(KEY, true) && it.getBoolean("voice_stereo_scene", true) }
+    /** «3D только в наушниках» (on by default): binaural HRTF sounds hollow/phasey on a phone speaker and wastes CPU,
+     * so 3D turns off automatically on the built-in speaker and wakes right back up when headphones connect. */
+    const val HEADPHONES_ONLY = "voice_headphone_only"
+    fun headphonesOnly(ctx: Context) = ctx.getSharedPreferences("SupertonicPrefs", 0).getBoolean(HEADPHONES_ONLY, true)
+    fun prefEnabled(ctx: Context) = ctx.getSharedPreferences("SupertonicPrefs", 0).let { it.getBoolean(KEY, true) && it.getBoolean("voice_stereo_scene", true) }
+    fun isHeadphonesConnected(ctx: Context): Boolean = runCatching {
+        val am = ctx.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return false
+        am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any { d ->
+            when (d.type) {
+                android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                android.media.AudioDeviceInfo.TYPE_USB_HEADSET,
+                android.media.AudioDeviceInfo.TYPE_HEARING_AID -> true
+                else -> android.os.Build.VERSION.SDK_INT >= 31 && (
+                    d.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    d.type == android.media.AudioDeviceInfo.TYPE_BLE_BROADCAST
+                )
+            }
+        }
+    }.getOrDefault(false)
+    fun enabled(ctx: Context) = prefEnabled(ctx) && (!headphonesOnly(ctx) || isHeadphonesConnected(ctx))
     fun background(ctx: Context) = enabled(ctx) && ctx.getSharedPreferences("SupertonicPrefs", 0).getBoolean(BACKGROUND, true)
     fun depth(ctx: Context) = ctx.getSharedPreferences("SupertonicPrefs", 0).getInt(DEPTH, 60).coerceIn(0, 100)
     @Volatile private var loaded: BinauralBank? = null

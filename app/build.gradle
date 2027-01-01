@@ -87,10 +87,6 @@ tasks.register('copyRustLibs', Copy) {
 tasks.configureEach { task ->
     if (task.name.startsWith('cargoBuild')) {
         task.dependsOn extractOnnxLib
-        if (task.hasProperty('environment')) {
-            task.environment 'ORT_LIB_LOCATION', "${layout.buildDirectory.get().asFile}/onnxruntime/jni"
-            task.environment 'ORT_SKIP_DOWNLOAD', '1'
-        }
     }
     if (task.name.startsWith('merge') && (task.name.endsWith('NativeLibs') || task.name.endsWith('JniLibFolders'))) {
         task.dependsOn copyRustLibs
@@ -124,8 +120,8 @@ android {
         applicationId "com.davnozdu.supertonic.tts.fork"
         minSdk 24
         targetSdk 36
-        versionCode 660
-        versionName "5.0.9"
+        versionCode 717
+        versionName "5.0.10"
         // The app is Russian whatever the system language: the default strings are Russian and the
         // older partial es/fr/ko/pt translations stay out of the APK (they mixed with Russian text).
         resourceConfigurations += ["ru"]
@@ -232,6 +228,14 @@ dependencies {
     implementation 'androidx.constraintlayout:constraintlayout:2.2.1'
     implementation 'androidx.media:media:1.8.0'
     implementation 'androidx.media3:media3-exoplayer:1.9.4'
+    // Видеооткрытки: 4K с камеры сжимается до Full HD.
+    implementation 'androidx.media3:media3-transformer:1.9.4'
+    implementation 'androidx.media3:media3-effect:1.9.4'
+    // Съёмка видеооткрытки с телесуфлёром.
+    implementation 'androidx.camera:camera-camera2:1.5.3'
+    implementation 'androidx.camera:camera-lifecycle:1.5.3'
+    implementation 'androidx.camera:camera-video:1.5.3'
+    implementation 'androidx.camera:camera-view:1.5.3'
     // Shizuku: «Освобождать память для быстрой генерации» без root (am kill-all с правами adb).
     implementation 'dev.rikka.shizuku:api:13.1.5'
     implementation 'dev.rikka.shizuku:provider:13.1.5'

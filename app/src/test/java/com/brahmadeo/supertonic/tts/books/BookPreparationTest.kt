@@ -193,6 +193,25 @@ class BookPreparationTest {
         assertNotNull(CastCheck.parse("{\"checks\":[]}", CastCheck.Kind.VERIFY))
         assertNull(CastCheck.parse("{\"answers\":[{\"n\":\"x\",\"who\":\"a\"}]}", CastCheck.Kind.LABELS))
     }
+    @Test fun genderVoteIgnoresAbstentionsAndTiesAreUnknown() {
+        assertEquals("m", CastCheck.voteGender(mapOf("m" to 1, "?" to 2)))
+        assertEquals("f", CastCheck.voteGender(mapOf("?" to 5, "f" to 2, "m" to 1)))
+        assertEquals("?", CastCheck.voteGender(mapOf("m" to 2, "f" to 2)))
+        assertEquals("?", CastCheck.voteGender(mapOf("?" to 3)))
+        val r = request(candidate("c1", "саша"))
+        val male = answer(character("sasha", "Саша", "\"c1\"", "m"))
+        val unknown = answer(character("sasha", "Саша", "\"c1\"", "?"))
+        assertEquals("m", CastCheck.combine(listOf(male, unknown, unknown), r).getJSONArray("characters").getJSONObject(0).getString("gender"))
+    }
+    @Test fun reliableGrammarGenderFillsAnUnknownCloudGender() {
+        val unknown = answer(character("sasha", "Саша", "\"c1\"", "?"))
+        // «— сказала Саша»: the remark verb is reliable.
+        assertEquals("f", CastCheck.build(request(candidate("c1", "саша", "f")), unknown, emptyMap(), "").characters.single().gender)
+        // A first name alone is not: «Саша» is both.
+        assertEquals("?", CastCheck.build(request(candidate("c1", "саша", "f", source = "Name")), unknown, emptyMap(), "").characters.single().gender)
+        // The cloud's own answer stays.
+        assertEquals("m", CastCheck.build(request(candidate("c1", "саша", "m")), answer(character("sasha", "Саша", "\"c1\"", "m")), emptyMap(), "").characters.single().gender)
+    }
     @Test fun majorityOfVotesDecidesMerges() {
         val r = request(candidate("c1", "ганя"), candidate("c2", "гаврила"), candidate("c3", "коля"))
         val a = answer(character("ganya", "Ганя", "\"c1\",\"c2\"") + "," + character("kolya", "Коля", "\"c3\""))

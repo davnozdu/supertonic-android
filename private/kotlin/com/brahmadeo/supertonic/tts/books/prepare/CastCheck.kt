@@ -19,6 +19,8 @@ object CastCheck {
     const val MAX_DISPUTES = 12
 
     enum class Kind { MAIN, VERIFY, LABELS }
+    /** Источники рода в тексте, которым можно верить без облака: глагол реплики, отчество, обращение. */
+    private val RELIABLE_GENDER = setOf("verb", "Patr", "Title")
     private val GENDERS = mapOf("m" to "m", "м" to "m", "male" to "m", "masc" to "m", "муж" to "m", "мужской" to "m",
         "f" to "f", "ж" to "f", "female" to "f", "femn" to "f", "жен" to "f", "женский" to "f")
 
@@ -129,7 +131,7 @@ object CastCheck {
                 topAges[0].value > topAges[1].value -> topAges[0].key
                 else -> "?"
             }
-            Entry(ranks.average(), ids, names.maxByOrNull { it.value }?.key.orEmpty(), genders.maxByOrNull { it.value }?.key ?: "?", refs, age)
+            Entry(ranks.average(), ids, names.maxByOrNull { it.value }?.key.orEmpty(), voteGender(genders), refs, age)
         }
         // The id given to this group most often; a disputed id goes to the group with more votes.
         val taken = HashMap<Int, String>()
@@ -141,6 +143,14 @@ object CastCheck {
             .put("name", e.name).put("gender", e.gender).put("age_group", e.age).put("candidates", JSONArray(e.refs)))
         val placed = entries.flatMap { it.refs }.toSet()
         return JSONObject().put("characters", result).put("other", JSONArray(own.filter { it !in placed })).put("votes", answers.size)
+    }
+
+    /** Род по голосам ответов. «?» — воздержание, а не голос: «m» в одном ответе и «?» в двух дают «m» (раньше
+     * побеждал «?», и персонаж оставался без своего голоса). Равенство «m» и «f» — «?», как у возраста: раньше
+     * побеждал тот род, что встретился первым. */
+    internal fun voteGender(votes: Map<String, Int>): String {
+        val m = votes["m"] ?: 0; val f = votes["f"] ?: 0
+        return when { m > f -> "m"; f > m -> "f"; else -> "?" }
     }
 
     // ------------------------------------------------------------ disputed merges
@@ -425,7 +435,11 @@ object CastCheck {
                 }
             }
             if (own.isEmpty()) { problems += "$cid: нет ни одного кандидата — пропущен"; continue }
-            characters += Character(cid, raw.optString("name"), gender, priority, own, raw.ident(), com.brahmadeo.supertonic.tts.books.VoiceAge.normalize(raw.optString("age_group")))
+            // Облако не назвало род, а текст называет его надёжно («— сказала Ганя», отчество, «госпожа»): берём его,
+            // иначе у персонажа нет своего голоса (BookVoiceAssign раздаёт голоса только «m» и «f»).
+            val grammar = own.mapNotNull { ref -> byId.getValue(ref).genderSource().takeIf { it.second in RELIABLE_GENDER }?.first }.distinct()
+            val decided = if (gender == "?" && grammar.size == 1) grammar[0] else gender
+            characters += Character(cid, raw.optString("name"), decided, priority, own, raw.ident(), com.brahmadeo.supertonic.tts.books.VoiceAge.normalize(raw.optString("age_group")))
         }
 
         fun dropWithDependents(ch: Character, ref: String, reason: String) {

@@ -1,80 +1,98 @@
 package com.brahmadeo.supertonic.tts.asr
 
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import com.brahmadeo.supertonic.tts.readers.RayaInstaller
 import com.brahmadeo.supertonic.tts.utils.ResumableModelFile
 import java.io.File
-import java.nio.FloatBuffer
-import java.nio.LongBuffer
 
-/** Voice questions («Спросить о книге» by voice): GigaAM-v3 e2e CTC (Sber, MIT) recognises Russian speech on the phone,
- * with punctuation. The ONNX export of istupakov/gigaam-v3-onnx, int8, pinned by revision, size and SHA-256; downloaded
- * only when the listener asks for it. Loaded for a question, unloaded two minutes after the last one. */
+/** Распознавание речи на телефоне: GigaAM-Dev (дообучение GigaAM v4, MIT). Слышит русскую речь с пунктуацией, а английские
+ * названия и термины пишет латиницей. Файл весов тот же, что у «Раи», считает его движок на C (cpp/gigaam). Скачивается только
+ * по просьбе, загружается на вопрос и уходит из памяти через две минуты. */
 object GigaAm {
-    private const val REVISION = "322c3b29492673eb7d0b434bfa9dfb8653e34d02"
-    private const val BASE = "https://huggingface.co/istupakov/gigaam-v3-onnx/resolve/$REVISION"
-    private data class Asset(val name: String, val size: Long, val sha: String)
-    private val MODEL = Asset("v3_e2e_ctc.int8.onnx", 224_893_347L, "2e3fcb7a7b66030336fd10c2fcfb033bd1dc7e1bf238fe5cfd83b1d0cfc9d28e")
-    private val VOCAB = Asset("v3_e2e_ctc_vocab.txt", 2_007L, "142de7570b3de5b3035ce111a89c228e80e6085273731d944093ddf24fa539cd")
-    const val SIZE_MB = 215
+    const val SAMPLE_RATE = 16000
+    private const val NAME = "gigaam_dev_v4.gamc"
+    private const val SIZE = 250_668_416L
+    private const val SHA = "769ea872386bb1365bff867caabcb98066b2f6332c7f7c683e60206188277742"
+    private const val URL = "https://github.com/davnozdu/raya/releases/download/models-1/$NAME"
+    const val SIZE_MB = 251
+    /** Два самых быстрых ядра: с четырьмя потоками медленные задерживают остальные (замер «Раи» на Snapdragon 8 Elite Gen 5). */
+    private const val THREADS = 2
+    /** Длиннее движку не дают: память внимания растёт с квадратом длины. */
+    private const val PART = SAMPLE_RATE * 25
 
-    private fun dir(context: Context) = File(context.applicationContext.noBackupFilesDir, "asr/gigaam-v3")
-    private fun marker(context: Context) = File(dir(context), "verified-$REVISION")
+    private fun folder(context: Context) = File(context.applicationContext.noBackupFilesDir, "asr")
+    private fun dir(context: Context) = File(folder(context), "gigaam-v4")
+    private fun marker(context: Context) = File(dir(context), "verified")
+    private fun own(context: Context) = marker(context).isFile && File(dir(context), NAME).length() == SIZE
 
-    fun ready(context: Context) = marker(context).isFile && File(dir(context), MODEL.name).length() == MODEL.size
+    fun ready(context: Context) = own(context) || lent(context)?.let { it.close(); true } ?: false
 
-    /** Downloads (resuming) and checks both files; [progress] gets bytes done and total. */
+    /** Модель «Раи», если она ею делится: второй копии на телефоне тогда не нужно. */
+    private fun lent(context: Context): ParcelFileDescriptor? = runCatching {
+        val authority = RayaInstaller.PACKAGE + ".speech"
+        val owner = context.packageManager.resolveContentProvider(authority, 0)?.applicationInfo ?: return null
+        if (owner.packageName != RayaInstaller.PACKAGE || !RayaInstaller.trusted(context, owner.uid)) return null
+        context.contentResolver.openFileDescriptor(Uri.parse("content://$authority/$NAME"), "r")?.let { if (it.statSize == SIZE) it else { it.close(); null } }
+    }.getOrNull()
+
+    /** Скачивает с продолжением и проверяет; [progress] получает байты: сколько есть и сколько всего. */
     suspend fun download(context: Context, progress: (Long, Long) -> Unit) {
         val d = dir(context).apply { mkdirs() }
-        val total = MODEL.size + VOCAB.size
-        ResumableModelFile.fetch("$BASE/${VOCAB.name}", File(d, VOCAB.name), VOCAB.size, VOCAB.sha) { _, _ -> }
-        ResumableModelFile.fetch("$BASE/${MODEL.name}", File(d, MODEL.name), MODEL.size, MODEL.sha) { got, _ -> progress(VOCAB.size + got, total) }
-        marker(context).writeText(MODEL.sha)
-        progress(total, total)
+        ResumableModelFile.fetch(URL, File(d, NAME), SIZE, SHA) { got, _ -> progress(got, SIZE) }
+        marker(context).writeText(SHA)
+        File(folder(context), "gigaam-v3").deleteRecursively()
+        progress(SIZE, SIZE)
     }
 
     fun delete(context: Context) { unload(); dir(context).deleteRecursively() }
 
-    private var session: OrtSession? = null
+    private var engine = 0L
     private var vocab: List<String> = emptyList()
-    private val main = Handler(Looper.getMainLooper())
-    private val idle = Runnable { unload() }
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+    private val idle = Runnable { Thread({ unload() }, "gigaam-idle").start() }
 
-    @Synchronized private fun unload() { session?.close(); session = null }
+    @Synchronized private fun unload() { if (engine != 0L) NativeGigaAm.close(engine); engine = 0L }
 
-    /** The text said in [samples] (16 kHz mono, −1…1), punctuated; empty when nothing was recognised. */
+    /** Что сказано в [samples] (16 кГц моно, −1…1), со знаками препинания; пусто, если слов нет. */
     @Synchronized fun recognize(context: Context, samples: FloatArray): String {
         main.removeCallbacks(idle)
         try {
-            val s = session ?: run {
-                val d = dir(context)
-                vocab = File(d, VOCAB.name).readLines(Charsets.UTF_8).filter { it.isNotEmpty() }.map { it.substringBeforeLast(' ') }
-                OrtSession.SessionOptions().use { o ->
-                    o.setIntraOpNumThreads(4)
-                    o.addConfigEntry("session.intra_op.allow_spinning", "0")
-                    o.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                    OrtEnvironment.getEnvironment().createSession(File(d, MODEL.name).path, o)
-                }.also { session = it }
+            if (engine == 0L) {
+                vocab = context.assets.open("gigaam_vocab.txt").bufferedReader().use { r -> words(r.readText()) }
+                val file = if (own(context)) ParcelFileDescriptor.open(File(dir(context), NAME), ParcelFileDescriptor.MODE_READ_ONLY) else lent(context)
+                engine = file?.use { NativeGigaAm.open(it.fd, THREADS) } ?: 0L
+                check(engine != 0L) { "Распознавание речи не открылось" }
             }
-            val frames = GigaAmFeatures.frames(samples.size)
-            if (frames < 10) return ""
-            val env = OrtEnvironment.getEnvironment()
-            val features = GigaAmFeatures.compute(samples)
-            OnnxTensor.createTensor(env, FloatBuffer.wrap(features), longArrayOf(1, GigaAmFeatures.MELS.toLong(), frames.toLong())).use { f ->
-                OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(frames.toLong())), longArrayOf(1)).use { l ->
-                    s.run(mapOf("features" to f, "feature_lengths" to l)).use { out ->
-                        val tensor = out[0] as OnnxTensor
-                        val shape = tensor.info.shape
-                        val buffer = tensor.floatBuffer
-                        val values = FloatArray(buffer.remaining()).also { buffer.get(it) }
-                        return GigaAmFeatures.decode(values, shape[1].toInt(), vocab)
-                    }
-                }
-            }
+            return parts(samples, PART).map { text(checkNotNull(NativeGigaAm.hear(engine, it)) { "Речь не распознана" }, vocab) }.filter { it.isNotEmpty() }.joinToString(" ")
         } finally { main.postDelayed(idle, 120_000L) }
     }
+
+    internal fun words(file: String) = file.lines().filter { it.isNotEmpty() }.map { it.substringBeforeLast(' ') }
+
+    internal fun text(tokens: IntArray, vocab: List<String>): String = buildString {
+        for (t in tokens) vocab.getOrNull(t)?.takeIf { !it.startsWith("<") }?.let { append(it) }
+    }.replace('▁', ' ').replace(Regex(" +"), " ").trim()
+
+    /** Длинная запись делится в самом тихом месте последней трети куска, чтобы не разрезать слово. */
+    internal fun parts(x: FloatArray, most: Int): List<FloatArray> {
+        if (x.size <= most) return if (x.size < SAMPLE_RATE / 10) emptyList() else listOf(x)
+        val step = SAMPLE_RATE / 50; var at = most; var quiet = Float.MAX_VALUE
+        for (i in most * 2 / 3 until most - 5 * step step step) {
+            var e = 0f; for (k in i until i + 5 * step) e += x[k] * x[k]
+            if (e < quiet) { quiet = e; at = i + 5 * step / 2 }
+        }
+        return listOf(x.copyOf(at)) + parts(x.copyOfRange(at, x.size), most)
+    }
+}
+
+/** Движок в cpp/gigaam; вызовы по одному, их сторожит [GigaAm]. */
+internal object NativeGigaAm {
+    init { System.loadLibrary("mytts_gigaam") }
+    external fun open(fd: Int, threads: Int): Long
+    external fun hear(handle: Long, pcm: FloatArray): IntArray?
+    external fun close(handle: Long)
 }

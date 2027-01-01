@@ -79,6 +79,18 @@ class BinauralPoint(private val bank: BinauralBank, private val rate: Int, angle
         left = l; right = r
         if (++at == n) at = 0
     }
+
+    /** Render one speech chunk without calling across JNI per sample. Null leaves the scalar state untouched. */
+    internal fun render(bytes: ByteArray, frames: Int, silent: Boolean = false): FloatArray? {
+        if (frames < 64) return null
+        val samples = com.brahmadeo.supertonic.tts.utils.NativeAudioDsp.binaural(bytes, frames, silent,
+            history, at, kernels.first, kernels.second) ?: return null
+        at = (at + frames) % kernels.first.size
+        left = samples[samples.size - 2]
+        right = samples.last()
+        return samples
+    }
+
 }
 
 /** Virtual 5.1 in headphones for background and music, as virtual-surround renderers do: the stereo bed is played
@@ -294,24 +306,43 @@ class BinauralSpeech(private val bank: BinauralBank, private val rate: Int, room
         val data = odd?.let { byteArrayOf(it) + bytes } ?: bytes
         odd = if (data.size % 2 != 0) data.last() else null
         val out = ByteArray(data.size / 2 * 4)
+        val p = point
+        val t = tail
+        val pointSamples = p?.render(data, data.size / 2)
+        val tailSamples = t?.render(data, minOf(tailLeft, data.size / 2), silent = true)
+        val gain = (1f / near.coerceAtLeast(0.3f)).pow(0.6f).coerceIn(0.6f, 1.4f)
+        val muffle = ((near * 1.2f - 2.6f) / 1.5f).coerceIn(0f, 0.8f)
+        val alpha = (1.0 - exp(-2.0 * PI * 1200.0 / rate)).toFloat()
         for (i in 0 until data.size / 2) {
             val x = ((data[2 * i].toInt() and 255) or (data[2 * i + 1].toInt() shl 8)).toShort() / 32768f
-            val p = point
             var l: Float; var r: Float
-            if (p != null) { p.push(x); l = p.left; r = p.right }
+            if (pointSamples != null) {
+                l = pointSamples[i * 2]
+                r = pointSamples[i * 2 + 1]
+            } else if (p != null) {
+                p.push(x)
+                l = p.left
+                r = p.right
+            }
             else if (tailLeft == 0 && room?.ringing != true) {
                 out[i * 4] = data[i * 2]; out[i * 4 + 1] = data[i * 2 + 1]; out[i * 4 + 2] = data[i * 2]; out[i * 4 + 3] = data[i * 2 + 1]
                 continue
             } else { l = x; r = x }
-            val t = tail
-            if (tailLeft > 0 && t != null) { t.push(0f); l += t.left; r += t.right; if (--tailLeft == 0) tail = null }
+            if (tailLeft > 0 && t != null) {
+                if (tailSamples != null) {
+                    l += tailSamples[i * 2]
+                    r += tailSamples[i * 2 + 1]
+                } else {
+                    t.push(0f)
+                    l += t.left
+                    r += t.right
+                }
+                if (--tailLeft == 0) tail = null
+            }
             if (room != null) { room.push(if (p != null && !outdoor) x else 0f); l += room.left; r += room.right }
             if (p != null) {
-                val g = (1f / near.coerceAtLeast(0.3f)).pow(0.6f).coerceIn(0.6f, 1.4f)
-                val muffle = ((near * 1.2f - 2.6f) / 1.5f).coerceIn(0f, 0.8f)
-                val alpha = (1.0 - exp(-2.0 * PI * 1200.0 / rate)).toFloat()
                 farLpL += alpha * (l - farLpL); farLpR += alpha * (r - farLpR)
-                l = (l + muffle * (farLpL - l)) * g; r = (r + muffle * (farLpR - r)) * g
+                l = (l + muffle * (farLpL - l)) * gain; r = (r + muffle * (farLpR - r)) * gain
             }
             pcm16(out, i * 4, l); pcm16(out, i * 4 + 2, r)
         }

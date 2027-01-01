@@ -130,13 +130,6 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         com.brahmadeo.supertonic.tts.utils.PlaybackPrefs.load(this)
 
         initJob = serviceScope.launch(Dispatchers.IO) {
-            val modelPath = File(filesDir, "${AssetManager.MODEL_VERSION}/onnx").absolutePath
-            val libPath = applicationInfo.nativeLibraryDir + "/libonnxruntime.so"
-            if (!AssetManager.isRussianModel(this@SupertonicTextToSpeechService) &&
-                AssetManager.getModelType(this@SupertonicTextToSpeechService) != "android_optimized_int8") {
-                SupertonicTTS.initialize(modelPath, libPath,
-                    xnnThreads = SupertonicTTS.recommendedXnnThreads(this@SupertonicTextToSpeechService))
-            }
             // Prewarm (see PlaybackService for rationale). Idempotent — if
             // PlaybackService was up first and warmed, this is a no-op.
             val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
@@ -186,9 +179,12 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         if (voiceName == null) return TextToSpeech.ERROR
         if (com.brahmadeo.supertonic.tts.foreign.MultilingualVoice.matches(voiceName))
             return if (multilingualReady()) TextToSpeech.SUCCESS else TextToSpeech.ERROR
+        com.brahmadeo.supertonic.tts.foreign.OwnVoices.engineOf(voiceName)?.let {
+            return if (com.brahmadeo.supertonic.tts.foreign.ForeignTts.enabled(this) && com.brahmadeo.supertonic.tts.foreign.OwnVoices.ready(this, it)) TextToSpeech.SUCCESS else TextToSpeech.ERROR
+        }
         if (!voiceName.contains("-supertonic-")) return TextToSpeech.ERROR
         val styleName = voiceName.substringAfter("-supertonic-")
-        if (AssetManager.isRussianModel(this) && styleName !in AssetManager.russianVoices(this)) return TextToSpeech.ERROR
+        if (AssetManager.isRussianModel(this) && styleName !in AssetManager.russianVoices(this) && AssetManager.ownRecording(this, styleName) == null) return TextToSpeech.ERROR
         val file = AssetManager.voiceFile(this, "$styleName.json")
         return if (file.exists()) TextToSpeech.SUCCESS else TextToSpeech.ERROR
     }
@@ -199,6 +195,9 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         val voiceName = if (selected.endsWith(".json")) selected.substringBeforeLast(".") else selected
         val requested = normalizeLanguage(lang)
         val prefix = if (AssetManager.isRussianModel(this) && requested !in com.brahmadeo.supertonic.tts.foreign.ForeignTts.connected(this)) "ru" else requested
+        if (prefix != "ru") com.brahmadeo.supertonic.tts.foreign.ForeignTts.languages(this).firstOrNull { it.language == prefix }?.engine
+            ?.takeIf { it.startsWith(com.brahmadeo.supertonic.tts.foreign.OwnVoices.PREFIX) && com.brahmadeo.supertonic.tts.foreign.OwnVoices.ready(this, it) }
+            ?.let { return com.brahmadeo.supertonic.tts.foreign.OwnVoices.voiceName(prefix, it) }
         return "$prefix-supertonic-$voiceName"
     }
 
@@ -225,7 +224,15 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         ANDROID_LOCALE_TRIPLES.forEach { (twoLetter, _, _) ->
             if (russian && twoLetter != "ru" && twoLetter !in foreign) return@forEach
             val locale = Locale.forLanguageTag(twoLetter)
-            voiceNames.forEach { name ->
+            // Языки со своим движком Skaz: их голоса по именам, русские голоса модели здесь ни при чём.
+            val own = if (russian && twoLetter != "ru") com.brahmadeo.supertonic.tts.foreign.OwnVoices.installed(this, twoLetter) else emptyList()
+            if (own.isNotEmpty()) {
+                own.forEach { voicesList.add(Voice(com.brahmadeo.supertonic.tts.foreign.OwnVoices.voiceName(twoLetter, it), locale, Voice.QUALITY_VERY_HIGH, Voice.LATENCY_NORMAL, false, setOf())) }
+                return@forEach
+            }
+            // Голоса по образцу видны читалкам и при другой выбранной модели: их ведёт Shtorm.
+            val recorded = if (twoLetter == "ru") com.brahmadeo.supertonic.tts.pocket.PocketCustomVoices.installed(this).filter { AssetManager.ownRecording(this, it) != null } else emptyList()
+            (voiceNames + recorded).forEach { name ->
                 voicesList.add(
                     Voice(
                         "$twoLetter-supertonic-$name",
@@ -305,13 +312,17 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         val readerQueue = request.params?.getString(android.speech.tts.TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID)?.startsWith("q:") == true
         val foreignMessage = !voicePreview && !readerQueue && ForeignSpeech.foreign(this, request.callerUid)
         if (!voicePreview) ForeignSpeech.note(request.callerUid)
-        if (!voicePreview && !foreignMessage) ReaderApp.note(this, request.callerUid)
+        if (!voicePreview && !foreignMessage) { ReaderApp.note(this, request.callerUid); ReadingGuard.reading(this, request.callerUid) }
         var foreignEnded = false
         if (foreignMessage) ForeignSpeech.begin(this)
         try {
         val foreign = foreignMessage || (!voicePreview && ForeignSpeech.isAside(incomingText))
         // «Умная книга»: the place being read now (readers queue ahead, synthesis follows the voice).
-        if (!voicePreview && !foreign) com.brahmadeo.supertonic.tts.books.smart.SmartMatcher.heard(this, request.callerUid, incomingText)
+        if (!voicePreview && !foreign) {
+            com.brahmadeo.supertonic.tts.books.smart.SmartMatcher.heard(this, request.callerUid, incomingText)
+            SleepTimer.noteReadingActivity(this)
+            SleepTimer.maybeCheckWatchWhileReading(this)
+        }
         // KOReader hands over one sentence at a time; its plugin sent the pages ahead and their paragraphs were prepared
         // by the LLM (KoreaderAhead): the sentence is cut out of its prepared paragraph. Not prepared yet: dictionaries.
         val aheadPrepared = if (voicePreview || foreign) null else com.brahmadeo.supertonic.tts.llm.ReaderAudioAhead.takePrepared(incomingText)
@@ -341,10 +352,13 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         Log.i("SupertonicTTS", "TTS request started: chars=${rawText.length}, model=${AssetManager.getModelType(this)}")
         val unusualSpaces=com.brahmadeo.supertonic.tts.utils.BookTextSpacing.unusualSpaceCount(rawText)
         if(unusualSpaces>0) Log.i("SupertonicTTS","Book typography separators=$unusualSpaces; word boundaries preserved")
-        val effectiveSpeed = (request.speechRate / 100.0f).coerceIn(0.5f, 2.5f)
-        // KOReader's plugin reads ahead through Skaz: its audio must be made with this voice and rate to be found.
+        val baseSpeed = (request.speechRate / 100.0f).coerceIn(0.5f, 2.5f)
+        // «Умный сон»: незаметное замедление речи до −8 % по мере засыпания.
+        val effectiveSpeed = if (voicePreview) baseSpeed else (baseSpeed * SleepTimer.speedFactor()).coerceIn(0.5f, 2.5f)
+        // KOReader's plugin reads ahead through Skaz: its audio must be made with this voice and rate to be found
+        // (ReaderAudioAhead applies the sleep tempo itself).
         if (!voicePreview && request.callerUid == com.brahmadeo.supertonic.tts.llm.KoreaderAhead.readerUid)
-            com.brahmadeo.supertonic.tts.llm.KoreaderAhead.observe(request.voiceName, effectiveSpeed)
+            com.brahmadeo.supertonic.tts.llm.KoreaderAhead.observe(request.voiceName, baseSpeed)
         // «Стереосцена»: персонажи диалога чуть разнесены; звук кэшируется моно и разводится по каналам при выдаче.
         val channels = if (!voicePreview && AssetManager.isRussianModel(this) && com.brahmadeo.supertonic.tts.llm.VoiceEffects.stereo(this)) 2 else 1
         callback.start(SupertonicTTS.getAudioSampleRate(), android.media.AudioFormat.ENCODING_PCM_16BIT, channels)
@@ -359,6 +373,8 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
             return
         }
         val prefs = attributionContext.getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
+        // Язык вместе с выбранным приложением голосом («de-skaz-supertonic-F1»): он входит и в ключ кэша звука.
+        val voicedLang = if (requestedLang != "ru" && com.brahmadeo.supertonic.tts.foreign.OwnVoices.engineOf(requestedVoice) != null) requestedLang + requestedVoice!!.substring(requestedVoice.indexOf("-skaz-")) else requestedLang
 
         // «Мультиязычный» reads like a reader without a voice: the voice chosen in Skaz, the book's voices.
         val voiceFile = if (requestedVoice != null && requestedVoice.contains("-supertonic-") &&
@@ -370,7 +386,6 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
             prefs.getString("selected_voice", "F3.json") ?: "F3.json"
         }
 
-        val voiceStyleDir = File(filesDir, "${AssetManager.MODEL_VERSION}/voice_styles")
         var stylePath = AssetManager.voiceFile(this, voiceFile).absolutePath
         val previewVoice = if (voicePreview) request.params?.getString(packageName + ".book_voice") else null
         if (previewVoice != null) {
@@ -380,29 +395,7 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         }
         if (voicePreview) Log.i("VoicePreview", "Synthesis voice=${voiceFile.removeSuffix(".json")} model=${AssetManager.getModelType(this)}")
 
-        // Ensure stylePath is within the intended directory
-        if (previewVoice == null && !AssetManager.isRussianModel(this) && !File(stylePath).canonicalPath.startsWith(voiceStyleDir.canonicalPath)) {
-            stylePath = AssetManager.voiceFile(this, "F3.json").absolutePath
-        }
-
-        val isMixing = prefs.getBoolean("is_mixing_enabled", false)
-        if (isMixing && !AssetManager.isRussianModel(this)) {
-            val voice2 = prefs.getString("selected_voice_2", "M2.json") ?: "M2.json"
-            val stylePath2 = File(voiceStyleDir, voice2).absolutePath
-            val alpha = prefs.getFloat("mix_alpha", 0.5f)
-            if (File(stylePath).exists() && File(stylePath2).exists()) {
-                stylePath = "$stylePath;$stylePath2;$alpha"
-            }
-        }
-
         val steps = prefs.getInt("diffusion_steps", 5)
-
-        if (!AssetManager.isRussianModel(this) && AssetManager.getModelType(this) != "android_optimized_int8" && SupertonicTTS.getSoC() == -1) {
-            val modelPath = File(filesDir, "${AssetManager.MODEL_VERSION}/onnx").absolutePath
-            val libPath = applicationInfo.nativeLibraryDir + "/libonnxruntime.so"
-            SupertonicTTS.initialize(modelPath, libPath,
-                xnnThreads = SupertonicTTS.recommendedXnnThreads(this@SupertonicTextToSpeechService))
-        }
 
         // Synthesize on a worker and pass PCM through a bounded channel.
         // The synthesis thread calls audioAvailable as each chunk arrives;
@@ -483,7 +476,7 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
                         val next = sentences.subList(index + 1, sentences.size).firstOrNull { p -> p.first.any { it.isLetterOrDigit() } }?.second
                         val result = com.brahmadeo.supertonic.tts.llm.VoiceEffects.with(route.delivery, route.pan, route.stage) { SupertonicTTS.asDialogue(line) {
                             val pcm = SupertonicTTS.generateAudio(
-                                normalizedText, requestedLang, sentenceStyle, effectiveSpeed, 0.0f,
+                                normalizedText, voicedLang, sentenceStyle, effectiveSpeed, 0.0f,
                                 steps, VOLUME_BOOST_FACTOR, streamingListener, skipDictionary=preserveMarks
                             )
                             // Хвост куска отдаётся здесь, пока ещё стоит поза этого голоса: затухание и пауза звучат на
@@ -516,6 +509,7 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
                 }
             }
             // Android requires audioAvailable on this synthesis thread.
+            val sleepPcm = SleepPcm()
             for (item in ttsChannel) {
                 if (stopped()) { success = false; ttsChannel.cancel(); break }
                 if (item is Feed.Mark) {
@@ -525,7 +519,8 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
                     }
                     continue
                 }
-                val data = (item as Feed.Audio).data
+                val raw = (item as Feed.Audio).data
+                val data = if (voicePreview) raw else sleepPcm.process(raw, SleepTimer.audioGain(), SleepTimer.isCozyActive(), channels) ?: raw
                 deliveredBytes += data.size
                 if (!firstAudioLogged) {
                     firstAudioAt = android.os.SystemClock.elapsedRealtime()

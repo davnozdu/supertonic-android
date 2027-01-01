@@ -210,12 +210,17 @@ object KoreaderAhead {
     private fun find(text: String): PreparedSpeechText? {
         val generation = SpeechPreparationCache.generation
         val candidates = synchronized(this) { prepared.values.filter { it.generation == generation }.reversed() }
+        val words = SentenceAlign.tokens(text).map { it.bare }
+        if (words.isEmpty()) return null
+        var match: PreparedSpeechText? = null
         for (p in candidates) {
-            val cut = p.aligned.cut(text) ?: continue
+            val cut = p.aligned.cut(text, words) ?: continue
             if (cut.text.isBlank()) continue
-            return PreparedSpeechText(cut.text, p.llm, SentenceAlign.clipPlan(p.aligned.prepared, p.plan, cut))
+            val hit = PreparedSpeechText(cut.text, p.llm, SentenceAlign.clipPlan(p.aligned.prepared, p.plan, cut))
+            if (match != null && match != hit) return null
+            match = hit
         }
-        return null
+        return match
     }
 
     /** The prepared form of a sentence the reader sends now (its audio was not made ahead): by the LLM, or by the
@@ -226,7 +231,9 @@ object KoreaderAhead {
     /** A sentence whose paragraph is still with the LLM: read now by the dictionaries (voices guessed for its paragraph)
      * instead of a request of its own for the same words and a wait of up to 1.5 s for it. */
     private fun pendingSentence(ctx: Context, text: String): PreparedSpeechText? {
-        val paragraph = synchronized(this) { pending.toList() }.firstOrNull { text.trim().length > 1 && text.trim() in it } ?: return null
+        val raw = text.trim()
+        if (raw.length <= 1) return null
+        val paragraph = synchronized(this) { pending.filter { raw in it }.singleOrNull() } ?: return null
         val aligned = SentenceAlign.Aligned(paragraph, paragraph)
         val cut = aligned.cut(text)?.takeIf { it.text.isNotBlank() } ?: return null
         val plan = if (LlmSettings.multiVoiceEnabled(ctx) && com.brahmadeo.supertonic.tts.utils.AssetManager.isRussianModel(ctx) &&

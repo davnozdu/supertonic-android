@@ -6,7 +6,7 @@ package com.brahmadeo.supertonic.tts.books
  * word is stored (half the size; a sentence of four words still has a hit). Text outside any scene is stored too, as
  * [NONE] (there the background music plays); a piece with no hit at all keeps the current sound.
  * Stored as sorted 8-byte keys + 2-byte location numbers (−1 = no scene), base64. */
-class SceneIndex private constructor(private val keys: LongArray, private val values: ShortArray, val locations: List<Location>,
+class SceneIndex private constructor(private val keys: BookIndexKeys, private val values: ShortArray, val locations: List<Location>,
                                      /** «Звуки событий» of the book (empty when none were marked). */
                                      val events: EventIndex = EventIndex.EMPTY,
                                      /** «Музыка по настроению» of the book (empty when none were marked). */
@@ -38,14 +38,13 @@ class SceneIndex private constructor(private val keys: LongArray, private val va
 
     /** The location of [text] after the words [before] (most words decide; [Outside] — no scene there; [Unknown] —
      * no word of it in the index). */
-    fun find(text: String, before: List<String>): Found {
+    fun find(text: String, before: List<String>): Found =
+        if (keys.isEmpty()) Unknown else find(WordWindows(ReplyIndex.words(text), before))
+
+    internal fun find(windows: WordWindows): Found {
         if (keys.isEmpty()) return Unknown
-        val window = ArrayDeque(before.takeLast(WINDOW - 1))
         val votes = HashMap<Int, Int>()
-        for (w in ReplyIndex.words(text)) {
-            window.addLast(w); while (window.size > WINDOW) window.removeFirst()
-            if (window.size < WINDOW) continue
-            val i = keys.binarySearch(ReplyIndex.key(window))
+        for (i in keys.lookup(windows.keys)) {
             if (i >= 0) votes.merge(values[i].toInt(), 1, Int::plus)
         }
         val best = votes.maxByOrNull { it.value }?.key ?: return Unknown
@@ -95,7 +94,7 @@ class SceneIndex private constructor(private val keys: LongArray, private val va
             }
             fun build(events: EventIndex = EventIndex.EMPTY, moods: MoodIndex = MoodIndex.EMPTY, tension: TensionIndex = TensionIndex.EMPTY): SceneIndex {
                 val sorted = entries.entries.sortedBy { it.key }
-                return SceneIndex(LongArray(sorted.size) { sorted[it].key }, ShortArray(sorted.size) { sorted[it].value.toShort() }, locations, events, moods, tension)
+                return SceneIndex(BookIndexKeys(LongArray(sorted.size) { sorted[it].key }), ShortArray(sorted.size) { sorted[it].value.toShort() }, locations, events, moods, tension)
             }
         }
 
@@ -124,9 +123,9 @@ class SceneIndex private constructor(private val keys: LongArray, private val va
             val moods = o.optJSONObject("moods")?.let { MoodIndex.parse(it) } ?: MoodIndex.EMPTY
             val tension = o.optJSONObject("tension")?.let { runCatching { TensionIndex.parse(it) }.getOrNull() } ?: TensionIndex.EMPTY
             val motor = if (o.has("motor_vehicles") && !o.isNull("motor_vehicles")) o.optBoolean("motor_vehicles") else null
-            return SceneIndex(keys, values, locations, events, moods, tension, motor)
+            return SceneIndex(BookIndexKeys(keys), values, locations, events, moods, tension, motor)
         }
 
-        val EMPTY = SceneIndex(LongArray(0), ShortArray(0), emptyList())
+        val EMPTY = SceneIndex(BookIndexKeys(LongArray(0)), ShortArray(0), emptyList())
     }
 }

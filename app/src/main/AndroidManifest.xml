@@ -12,6 +12,22 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- «Спросить о книге» by voice (GigaAM on the phone); asked only when the listener taps the microphone. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Видеооткрытки: съёмка с телесуфлёром, доступ спрашивается при первом «Снять видео». -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <!-- «Напоминать о днях рождения» in the audio cards: off by default, the calendar is read on the phone only. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Время засыпания и датчики часов/браслета (Pixel Watch / Health Connect) для умной паузы и возврата ко сну. -->
+    <uses-permission android:name="android.permission.health.READ_SLEEP" />
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE_VARIABILITY" />
+    <uses-permission android:name="android.permission.health.READ_RESPIRATORY_RATE" />
+    <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" />
 
     <queries>
         <intent>
@@ -19,6 +35,7 @@
         </intent>
         <!-- KOReader's audiobook plugin talks to Skaz (queue reading, «Умная книга»): Skaz must be able to name its uid. -->
         <package android:name="org.koreader.launcher" />
+        <package android:name="com.davnozdu.openvision" />
         <package android:name="org.koreader.launcher.fdroid" />
     </queries>
 
@@ -43,9 +60,27 @@
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
         <activity android:name=".LlmSettingsActivity" android:exported="false" android:label="Подготовка текста LLM" />
         <activity android:name=".BackgroundMusicActivity" android:exported="false" android:label="Фоновая музыка" />
+        <!-- A recording shared by «Рая» or a voice recorder becomes a voice; the user confirms it on this screen. -->
+        <activity android:name=".VoiceSampleActivity" android:exported="true" android:launchMode="singleTop" android:label="Свой голос по образцу">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/ogg" />
+            </intent-filter>
+        </activity>
         <activity android:name=".DeviceCheckActivity" android:exported="false" android:label="Проверить мой телефон" />
         <activity android:name=".MultilingualActivity" android:exported="false" android:label="Мультиязычная озвучка" />
-        <activity android:name=".SleepTimerActivity" android:exported="false" android:label="Таймер сна" />
+        <activity android:name=".SleepTimerActivity" android:exported="true" android:label="Таймер сна">
+            <intent-filter>
+                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".DebugActivity" android:exported="false" android:label="Отладка" />
         <activity android:name=".BooksActivity" android:exported="false" android:label="Книги с голосами персонажей" />
         <activity android:name=".SmartBookActivity" android:exported="false" android:label="Умная книга" />
         <activity android:name=".QuickReadActivity" android:exported="false" android:theme="@style/Theme.Skaz.QuickRead" />
@@ -63,6 +98,7 @@
         <activity android:name=".MusicDiagnosticsActivity" android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".SpeechDiagnosticsActivity" android:exported="false" android:excludeFromRecents="true" />
         <service android:name=".utils.ModelDownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".service.SignInService" android:exported="false" android:foregroundServiceType="shortService" />
         <service android:name=".books.prepare.BookPreparationService" android:exported="false" android:foregroundServiceType="dataSync" android:stopWithTask="false" />
         <service android:name=".books.prepare.BookNightJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".books.prepare.BookResumeJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
@@ -76,6 +112,18 @@
         <!-- The shared HTP turn for the worker process above (see utils/HtpGate). -->
         <service android:name=".utils.HtpGateService" android:exported="false" />
         <service android:name=".books.smart.SmartRecapService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <!-- Аудиооткрытки: «Рая» sends a text (CardProvider checks her package and signature), Skaz makes one audio file of it. -->
+        <service android:name=".cards.CardService" android:exported="false" android:foregroundServiceType="dataSync" android:stopWithTask="false" />
+        <service android:name=".cards.BirthdayJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <provider android:name=".bridge.BridgeProvider" android:authorities="${applicationId}.bridge" android:exported="true" />
+        <provider android:name=".cards.CardProvider" android:authorities="${applicationId}.cards" android:exported="true" />
+        <activity android:name=".cards.CardsActivity" android:exported="true" android:launchMode="singleTop" android:label="Аудиооткрытки">
+            <intent-filter>
+                <action android:name="com.davnozdu.skaz.cards.OPEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".cards.PrompterActivity" android:exported="false" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:label="Видеооткрытка" />
         <!-- «Умная книга» commands from the KOReader plugin (audiobook.koplugin): invisible, finishes at once. -->
         <activity android:name=".books.smart.SmartBookCommandActivity" android:exported="true" android:excludeFromRecents="true"
             android:noHistory="true" android:taskAffinity="" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
@@ -157,6 +205,12 @@
 
         <service android:name=".service.PlaybackService"
             android:foregroundServiceType="mediaPlayback"
+            android:exported="false" />
+
+        <!-- Reading by another app: keeps the engine from being frozen or closed in the background (ReadingGuard). -->
+        <service android:name=".service.ReadingGuardService"
+            android:foregroundServiceType="mediaPlayback"
+            android:stopWithTask="false"
             android:exported="false" />
 
         <service android:name=".service.SupertonicTextToSpeechService"

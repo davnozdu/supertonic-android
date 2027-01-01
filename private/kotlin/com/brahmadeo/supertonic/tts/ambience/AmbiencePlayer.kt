@@ -167,6 +167,8 @@ internal object AmbiencePlayer {
     private const val PAUSE_FADE_MS = 400L
 
     val active get() = scene != null
+    /** Звук места или музыка настроения сейчас действительно звучит. Главный поток. */
+    val sounding get() = playing && masterTarget > 0f && voices.isNotEmpty()
 
     fun play(ctx: Context, target: Scene, volume: Float) {
         context = ctx.applicationContext
@@ -262,6 +264,10 @@ internal object AmbiencePlayer {
         run = Runnable {
             pending.remove(run)
             if (event && !AmbienceSettings.events(ctx.getSharedPreferences("SupertonicPrefs", 0))) return@Runnable
+            if (event && com.brahmadeo.supertonic.tts.service.SleepTimer.isCozyActive()) {
+                AmbienceScenes.trace(ctx, "one-shot muted by cozy/smart-sleep: ${file.name}")
+                return@Runnable
+            }
             if (humanReaction && !AmbienceSettings.humanReactions(ctx.getSharedPreferences("SupertonicPrefs", 0))) return@Runnable
             // Reading paused or stopped in between: the moment is gone. Причина видна в журнале: без неё «звука не было»
             // невозможно отличить от «не размечено».
@@ -446,8 +452,14 @@ internal object AmbiencePlayer {
         val now = android.os.SystemClock.uptimeMillis()
         val level = if (v.scene.music) MusicLevel.gain(v.scene.files.getOrNull(v.clip)) else 1f
         val g = (kotlin.math.sqrt(v.level) * master * (if (v.layer) layerVolume else volume * establishGain(now)) * duck * chapterGain(now) * level *
-            beatGain(v.layer || v.scene.music, now)).coerceAtMost(1f)
+            beatGain(v.layer || v.scene.music, now) * com.brahmadeo.supertonic.tts.service.SleepTimer.backgroundGain() *
+            com.brahmadeo.supertonic.tts.music.BackgroundMusic.cocoonGain()).coerceAtMost(1f)
         runCatching { v.player.setVolume(g, g) }
+    }
+
+    /** Re-applies current volume (e.g. during SleepTimer fade-out). */
+    fun refreshVolumes() {
+        handler.post { voices.forEach { applyGain(it) } }
     }
 
     private fun start(target: Scene, clip: Int, fadeMs: Long, layer: Boolean = false) {

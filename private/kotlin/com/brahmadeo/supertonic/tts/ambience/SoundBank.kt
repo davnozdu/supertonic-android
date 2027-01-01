@@ -219,6 +219,13 @@ object SoundBank {
 
     /** Все клипы вида (до трёх вариантов), скачивая недостающие: в книге они звучат по кругу, чтобы одно и то же
      * действие не повторялось одним и тем же звуком. Консервативно: вида нет в базе — пусто (клип будет свой). */
+    /** Клип ровно этого вида из нашей базы. */
+    fun own(context: Context, kind: String): List<File> {
+        val entry = manifest(context)[kind] ?: return emptyList()
+        dir(context).mkdirs()
+        return entry.all().mapNotNull { v -> verified(context, v) ?: download(context, v) }.filter { !EventTone.broken(it, kind, entry.prompt) }
+    }
+
     fun all(context: Context, kind: String, prompt: String, cancelled: () -> Boolean = { false }): List<File> {
         OpenSoundBank.events(context, kind, prompt, cancelled).takeIf { it.isNotEmpty() }?.let { return it }
         if (!legacyOn(context)) return emptyList()

@@ -13,3 +13,6 @@ cp build/pocket-native/libpockettts_jni.so app/src/main/jniLibs/arm64-v8a/
 
 # Steam Audio headphone scene: built alongside (the public beta workflow runs this script).
 bash "$ROOT/tools/prepare_steam_audio_runtime.sh"
+
+# Speech recognition: built alongside for the same reason.
+bash "$ROOT/tools/prepare_gigaam_runtime.sh"

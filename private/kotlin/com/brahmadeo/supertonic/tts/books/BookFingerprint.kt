@@ -27,6 +27,18 @@ object BookFingerprint {
         return out.toString()
     }
 
+    /** Identical to hashing the words joined by one space, without building that string. */
+    internal fun hashWords(words: Iterable<String>): Long {
+        var hash = OFFSET
+        var first = true
+        for (word in words) {
+            if (!first) hash = (hash xor ' '.code.toLong()) * PRIME
+            first = false
+            for (c in word) hash = (hash xor c.code.toLong()) * PRIME
+        }
+        return hash
+    }
+
     fun hash(key: String): Long {
         var h = OFFSET
         for (c in key) { h = h xor c.code.toLong(); h *= PRIME }

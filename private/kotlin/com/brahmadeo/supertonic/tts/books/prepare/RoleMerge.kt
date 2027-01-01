@@ -14,18 +14,41 @@ object RoleMerge {
     fun merge(model: List<VoiceRoleText>?, local: List<VoiceRoleText>?): List<VoiceRoleText>? {
         val m = model?.takeIf { it.isNotEmpty() } ?: return local
         if (local.isNullOrEmpty() || m.none { it.role != VoiceRole.AUTHOR && it.character == null }) return m
-        if (m.joinToString("") { it.text } != local.joinToString("") { it.text }) return m
-        val localAt = ArrayList<VoiceRoleText>()
-        for (part in local) repeat(part.text.length) { localAt += part }
-        var pos = 0
-        return m.map { part ->
-            val start = pos; pos += part.text.length
-            if (part.role == VoiceRole.AUTHOR || part.character != null) return@map part
-            // Only letters count: a dash or a space at the edge of a line can fall on the neighbouring local part.
-            val names = (start until pos).filter { part.text[it - start].isLetterOrDigit() }.map { localAt[it] }
-                .map { if (it.role == part.role) it.character else null }.distinct()
-            val id = names.singleOrNull() ?: return@map part
-            part.copy(character = id, voice = null)
+        var localIndex = 0
+        var localOffset = 0
+        fun advancePastConsumed() {
+            while (localIndex < local.size && localOffset == local[localIndex].text.length) {
+                localIndex++
+                localOffset = 0
+            }
         }
+
+        val result = ArrayList<VoiceRoleText>(m.size)
+        for (part in m) {
+            var offset = 0
+            var character: String? = null
+            var canName = part.role != VoiceRole.AUTHOR && part.character == null
+            while (offset < part.text.length) {
+                advancePastConsumed()
+                val candidate = local.getOrNull(localIndex) ?: return m
+                val count = minOf(part.text.length - offset, candidate.text.length - localOffset)
+                if (!part.text.regionMatches(offset, candidate.text, localOffset, count)) return m
+                if (canName) {
+                    // Punctuation at a boundary may belong to a different segment of the local plan.
+                    val containsWord = (offset until offset + count).any { part.text[it].isLetterOrDigit() }
+                    if (containsWord) {
+                        val named = candidate.character
+                        if (candidate.role != part.role || named == null || character != null && character != named) {
+                            canName = false
+                        } else character = named
+                    }
+                }
+                offset += count
+                localOffset += count
+            }
+            result += if (canName && character != null) part.copy(character = character, voice = null) else part
+        }
+        advancePastConsumed()
+        return if (localIndex == local.size) result else m
     }
 }

@@ -5,6 +5,7 @@ import com.brahmadeo.supertonic.tts.books.BookFiles
 import com.brahmadeo.supertonic.tts.books.BookLibrary
 import com.brahmadeo.supertonic.tts.books.BookMatcher
 import com.brahmadeo.supertonic.tts.books.ReplyIndex
+import com.brahmadeo.supertonic.tts.books.WordWindows
 
 /** The location of a reader's text: the prepared book (BookMatcher, with its own state per reader so the roles'
  * matching is not disturbed) and its [com.brahmadeo.supertonic.tts.books.SceneIndex]. Text marked outside any scene
@@ -76,7 +77,8 @@ internal object AmbienceScenes {
             if (chapter) chapterSound = BookFiles.event(context, sha, com.brahmadeo.supertonic.tts.books.EventIndex.CHAPTER_ID)
             // Место реплики: от него зависят и фон, и закреплённые за местом музыка с напряжением. Короткий кусок
             // без узнанных слов места не меняет; вне сцен места нет.
-            val located = scenes.find(text, before)
+            val windows = WordWindows(words, before)
+            val located = scenes.find(windows)
             val around = when (located) {
                 is com.brahmadeo.supertonic.tts.books.SceneIndex.At -> located.location.id
                 com.brahmadeo.supertonic.tts.books.SceneIndex.Outside -> null
@@ -84,7 +86,7 @@ internal object AmbienceScenes {
             }
             // Вход в место (или текст вне мест) — единственный момент, когда меняются музыка и напряжение.
             val entered = around != state.frozen
-            if (withEvents) for (hit in scenes.events.hitAll(text, before)) {
+            if (withEvents) for (hit in scenes.events.hitAll(windows)) {
                 val human = HumanReactions.contains(hit.event.kind, hit.event.sound)
                 val file = BookFiles.event(context, sha, com.brahmadeo.supertonic.tts.books.EventIndex.fileKey(hit.event)) ?: continue
                 moments += Moment(file, hit.word, human, hit.event.soft, hit.event.distance)
@@ -94,14 +96,14 @@ internal object AmbienceScenes {
                 // В новой главе напряжение начинается с нуля; кусок без узнанных слов держит прежний уровень.
                 if (chapter) state.tension = 0
                 // Отслеживаем изменение напряжения и внутри одной локации (например, спокойная комната → борьба).
-                scenes.tension.find(text, before)?.let { state.tension = it }
-                beat = scenes.tension.beat(text)
+                scenes.tension.find(windows)?.let { state.tension = it }
+                beat = scenes.tension.beat(windows)
                 tension = state.tension
                 trace(context, "tension ${state.tension}${around?.let { " ($it)" } ?: ""}")
             }
             if (withMood) {
                 // Настроение обновляется и внутри локации, но с защитой moodHold от частых перескоков.
-                val found = if (AmbienceSettings.moodByChapter(prefs)) scenes.moods.ofSection(position.section) else scenes.moods.find(text, before)
+                val found = if (AmbienceSettings.moodByChapter(prefs)) scenes.moods.ofSection(position.section) else scenes.moods.find(windows)
                 if (found != null) {
                     val prompt = found.music.ifBlank { found.name }
                     val files = BookFiles.sounds(context, sha, found.id).ifEmpty {

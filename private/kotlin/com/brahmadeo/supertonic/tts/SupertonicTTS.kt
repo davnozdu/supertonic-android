@@ -2,7 +2,6 @@ package com.brahmadeo.supertonic.tts
 
 import android.content.Context
 import android.util.Log
-import com.brahmadeo.supertonic.tts.tflite.HybridEngine
 import com.brahmadeo.supertonic.tts.tera.TeraEngine
 import com.brahmadeo.supertonic.tts.utils.AssetManager
 import java.io.File
@@ -10,15 +9,11 @@ import java.util.concurrent.atomic.AtomicReference
 
 object SupertonicTTS {
     @Volatile
-    private var nativePtr: Long = 0
-    @Volatile
-    private var currentModelPath: String? = null
-    @Volatile
     private var appContext: Context? = null
-    @Volatile
-    private var hybridEngine: HybridEngine? = null
     @Volatile private var teraEngine: TeraEngine? = null
     @Volatile private var lastAudioUse = 0L
+    /** Prepared audio handed out: a long stretch read from RAM is reading too, though no engine works. */
+    @Volatile private var lastDelivered = 0L
     /** Last Tera synthesis: in a book with several models another engine may keep reading; Tera still unloads. */
     @Volatile private var lastTeraUse = 0L
     private val idleScheduler = java.util.concurrent.ScheduledThreadPoolExecutor(1) { task ->
@@ -56,7 +51,7 @@ object SupertonicTTS {
         val prefs=context.getSharedPreferences("SupertonicPrefs",0)
         // prefs.all copies the whole map; take one snapshot per key, not one per setting.
         val all=prefs.all
-        val settings=listOf("voice_loudness_normalization","tera_teacher","tera_int8","tera_steps","tera_noise_scale","tera_lower_names","tera_comma_quotes","shtorm_temperature","shtorm_brightness_db","shtorm_int8","shtorm_steps","clean_speed_max_"+AssetManager.getModelType(context),"tera_punctuation_pauses","tera_short_word_cap","npu_enabled","tera_npu_sampler_steps","tera_comma_pause_ms","tera_sentence_pause_ms","silero_intonation","silero_fixed_pauses","foreign_tts","foreign_engine","foreign_language").map { all[it] }
+        val settings=listOf("voice_loudness_normalization","tera_teacher","tera_int8","tera_steps","tera_noise_scale","tera_lower_names","tera_comma_quotes","shtorm_temperature","shtorm_brightness_db","shtorm_int8","shtorm_c_engine","shtorm_c_decoder","silero_c_engine","shtorm_steps","clean_speed_max_"+AssetManager.getModelType(context),"tera_punctuation_pauses","tera_short_word_cap","npu_enabled","tera_npu_sampler_steps","tera_comma_pause_ms","tera_sentence_pause_ms","silero_intonation","silero_fixed_pauses","foreign_tts","foreign_engine","foreign_language").map { all[it] }
         val kokoroFull=AssetManager.isKokoro(context) && com.brahmadeo.supertonic.tts.kokoro.KokoroDownload.fullEnabled(context)
         val pocketSlow=AssetManager.isPocket(context) && com.brahmadeo.supertonic.tts.pocket.PocketDownload.slowEnabled(context)
         return listOf(com.brahmadeo.supertonic.tts.utils.EngineThreads.selected(context),com.brahmadeo.supertonic.tts.utils.SpeechPreparationCache.generation,AssetManager.getModelType(context),kokoroFull,pocketSlow,text,lang,style,speed,steps,gain,skipDictionary,settings).joinToString("\u0000")
@@ -73,8 +68,10 @@ object SupertonicTTS {
         val temperature = com.brahmadeo.supertonic.tts.pocket.PocketEngine.temperature(context)
         val int8 = com.brahmadeo.supertonic.tts.pocket.PocketDownload.int8Enabled(context, slow)
         val steps = com.brahmadeo.supertonic.tts.pocket.PocketEngine.steps(context)
-        pocketEngine?.let { if (it.threads == threads && it.slow == slow && it.temperature == temperature && it.int8 == int8 && it.steps == steps) return it; it.close(); pocketEngine = null }
-        return com.brahmadeo.supertonic.tts.pocket.PocketEngine(context, threads, slow, temperature, int8, steps).also { pocketEngine = it }
+        val cEngine = com.brahmadeo.supertonic.tts.pocket.PocketDownload.cEnabled(context, slow, int8)
+        val fastDecoder = com.brahmadeo.supertonic.tts.pocket.PocketDownload.fastDecoder(context)
+        pocketEngine?.let { if (it.threads == threads && it.slow == slow && it.temperature == temperature && it.int8 == int8 && it.steps == steps && it.cEngine == cEngine && it.fastDecoder == fastDecoder) return it; it.close(); pocketEngine = null }
+        return com.brahmadeo.supertonic.tts.pocket.PocketEngine(context, threads, slow, temperature, int8, steps, cEngine, fastDecoder).also { pocketEngine = it }
     }
     @Synchronized private fun maybeSileroEngine(context: Context): com.brahmadeo.supertonic.tts.silero.SileroEngine {
         val model = AssetManager.getModelType(context)
@@ -88,9 +85,19 @@ object SupertonicTTS {
         return if (model == AssetManager.getModelType(ctx)) ctx else com.brahmadeo.supertonic.tts.utils.ModelContext(ctx, model)
     }
     fun clearAudioCache() { audioCache.clear() }
+    /** Audio already heard kept in RAM, minutes: enough for going back a few pages. */
+    private const val PLAYED_MINUTES = 10L
+    private const val AUDIO_IDLE_MS = 30 * 60_000L
+    /** Nothing read for half an hour: the prepared audio and the parsed books leave the RAM (once a minute, NpuJanitor). */
+    internal fun releaseIdleAudio() {
+        if (minOf(idleMs(), android.os.SystemClock.elapsedRealtime() - lastDelivered) < AUDIO_IDLE_MS) return
+        if (audioCache.status().entries > 0) { audioCache.clear(); Log.i("SupertonicTTS", "Prepared audio released after idle") }
+        com.brahmadeo.supertonic.tts.books.BookLibrary.trimMemory()
+    }
     private fun cacheLimitBytes(): Long =
         com.brahmadeo.supertonic.tts.utils.SpeechCacheBudget.limit(
-            appContext?.getSharedPreferences("SupertonicPrefs",0)?.getInt("reader_pcm_cache_mb",256) ?: 256, Runtime.getRuntime().maxMemory())
+            appContext?.getSharedPreferences("SupertonicPrefs",0)?.getInt("reader_pcm_cache_mb",256) ?: 256, Runtime.getRuntime().maxMemory(),
+            com.brahmadeo.supertonic.tts.utils.SpeechCacheBudget.ram(appContext))
     private val aheadRoom = Object()
     fun releaseAheadCache(owner: String) { audioCache.releaseAhead(owner); synchronized(aheadRoom) { aheadRoom.notifyAll() } }
     /** Ahead synthesis keeps at most N minutes of unplayed audio (default 5) besides the RAM limit: work done
@@ -112,42 +119,22 @@ object SupertonicTTS {
     }
     private fun cacheAudio(key: String, bytes: ByteArray?, preparedAhead: Boolean = false, aheadOwner: String? = null) {
         if(bytes==null || isCancelled()) return
-        audioCache.put(key,bytes,cacheLimitBytes(),preparedAhead,aheadOwner)
+        audioCache.put(key,bytes,cacheLimitBytes(),preparedAhead,aheadOwner,PLAYED_MINUTES * 60L * getAudioSampleRate() * 2)
     }
     private val foreignFallbackNormalizer by lazy { com.brahmadeo.supertonic.tts.utils.TextNormalizer() }
 
     /**
-     * Hand the app context to SupertonicTTS once at startup so generateAudio
-     * can route to the hybrid Kotlin engine for INT4 presets without
-     * threading a Context through every caller (SupertonicTextToSpeechService,
-     * PlaybackService, etc.).
+     * Hand the app context to SupertonicTTS once at startup so generateAudio can route
+     * to the selected model without threading a Context through every caller.
      */
     fun setApplicationContext(context: Context) {
         appContext = context.applicationContext
         com.brahmadeo.supertonic.tts.utils.DiagLog.init(context)
+        runCatching { AssetManager.migrateRemovedModels(context.applicationContext) }
         com.brahmadeo.supertonic.tts.utils.StressOptions.migrate(context)
         com.brahmadeo.supertonic.tts.utils.SpeechPreparationCache.initialize(context)
         com.brahmadeo.supertonic.tts.utils.TextNormalizer.context = context.applicationContext
         com.brahmadeo.supertonic.tts.utils.ReadingMemory.purgeLegacy(context.applicationContext)
-    }
-
-    @Synchronized
-    private fun maybeHybridEngine(): HybridEngine? {
-        val ctx = appContext ?: return null
-        if (AssetManager.getModelType(ctx) != "android_optimized_int8") {
-            // Other presets (Standard / FP32) run on the Rust path.
-            hybridEngine?.let { it.close(); hybridEngine = null }
-            return null
-        }
-        val threads = com.brahmadeo.supertonic.tts.utils.EngineThreads.selected(ctx)
-        hybridEngine?.let { if (it.threads == threads) return it; it.close(); hybridEngine = null }
-        val modelDir = File(ctx.filesDir, AssetManager.MODEL_VERSION)
-        return try {
-            HybridEngine(modelDir, threads).also { hybridEngine = it }
-        } catch (t: Throwable) {
-            Log.e("SupertonicTTS", "Failed to open HybridEngine: ${t.message}", t)
-            null
-        }
     }
 
     @Synchronized
@@ -181,82 +168,11 @@ object SupertonicTTS {
 
     init {
         try {
-            System.loadLibrary("onnxruntime")
+            // Native helpers (alignment, book indexes, PCM DSP). ONNX Runtime is loaded by its own users.
             System.loadLibrary("supertonic_tts")
         } catch (e: UnsatisfiedLinkError) {
             Log.e("SupertonicTTS", "Failed to load native library: ${e.message}")
         }
-    }
-
-    private var nativeThreads: Pair<Int, Int>? = null
-    // Read once at init so callback.start() never waits for the model monitor.
-    @Volatile private var nativeSampleRate = 44100
-    private external fun init(modelPath: String, libPath: String, ortThreads: Int, xnnThreads: Int): Long
-    private external fun synthesize(ptr: Long, text: String, lang: String, stylePath: String, speed: Float, bufferSeconds: Float, steps: Int, gain: Float): ByteArray
-    private external fun getSocClass(ptr: Long): Int
-    private external fun getSampleRate(ptr: Long): Int
-    private external fun close(ptr: Long)
-    private external fun reset(ptr: Long)
-
-    @Synchronized
-    fun isInitialized(modelPath: String): Boolean {
-        if (nativePtr == 0L || currentModelPath != modelPath) return false
-        return getSocClass(nativePtr) != -1 && (appContext?.let {
-            nativeThreads == (com.brahmadeo.supertonic.tts.utils.EngineThreads.selected(it) to recommendedXnnThreads(it))
-        } ?: true)
-    }
-
-    // XNNPACK executes the bulk of the ONNX graphs (Conv/MatMul) on the
-    // Standard/FP32/FP16 presets, so its pool size — not ORT's — bounds
-    // Rust-path synthesis speed. The old default of 1 left the heavy
-    // vector_estimator/vocoder single-threaded while the hybrid Kotlin
-    // path runs the same kernels with 6-thread XNNPACK (OrtVocoder /
-    // OrtVectorEstimator). Match it, capped by the actual core count.
-    private fun defaultXnnThreads(): Int =
-        Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
-
-    /**
-     * XNNPACK pool size for the active preset, or 0 to disable XNNPACK.
-     *
-     * The fp16 preset must run on plain CPU EP: XNNPACK is fp32-only and ORT
-     * fails to build a session for fp16 graphs, which left the engine
-     * uninitialised (synthesis silently produced nothing — a reader app just
-     * scrolled through the text). The native side treats 0 as "no XNNPACK".
-     */
-    fun recommendedXnnThreads(context: Context): Int =
-        if (AssetManager.getModelType(context) == "android_optimized_fp16") 0
-        else com.brahmadeo.supertonic.tts.utils.EngineThreads.selected(context)
-
-    @Synchronized
-    fun initialize(modelPath: String, libPath: String, ortThreads: Int = appContext?.let { com.brahmadeo.supertonic.tts.utils.EngineThreads.selected(it) } ?: 4, xnnThreads: Int = appContext?.let { recommendedXnnThreads(it) } ?: defaultXnnThreads()): Boolean {
-        if (nativePtr != 0L) {
-            // Health check: Can we still talk to the engine?
-            if (getSocClass(nativePtr) != -1) {
-                if (currentModelPath == modelPath && nativeThreads == (ortThreads to xnnThreads)) {
-                    Log.i("SupertonicTTS", "Engine already initialized and healthy for this path: $modelPath")
-                    return true
-                } else {
-                    Log.i("SupertonicTTS", "Model path changed ($currentModelPath -> $modelPath). Re-initializing...")
-                    release()
-                }
-            } else {
-                Log.w("SupertonicTTS", "Engine pointer exists but is unhealthy. Re-initializing...")
-                release()
-            }
-        }
-        
-        nativePtr = init(modelPath, libPath, ortThreads, xnnThreads)
-        val success = nativePtr != 0L
-        if (success) {
-            currentModelPath = modelPath
-            nativeThreads = ortThreads to xnnThreads
-            nativeSampleRate = getSampleRate(nativePtr).takeIf { it > 0 } ?: 44100
-            Log.i("SupertonicTTS", "Engine initialized successfully (ORT: $ortThreads, XNN: $xnnThreads) with model: $modelPath")
-        } else {
-            currentModelPath = null
-            Log.e("SupertonicTTS", "Engine initialization FAILED")
-        }
-        return success
     }
 
     private var listeners = java.util.concurrent.CopyOnWriteArrayList<ProgressListener>()
@@ -436,6 +352,7 @@ object SupertonicTTS {
 
     private fun deliverCached(text: String, hit: com.brahmadeo.supertonic.tts.utils.SpeechAudioCache.Hit, listener: ProgressListener?): ByteArray? {
         val cached=hit.pcm
+        lastDelivered = android.os.SystemClock.elapsedRealtime()
         val sid=sessionIdCounter.incrementAndGet()
         com.brahmadeo.supertonic.tts.utils.DiagLog.i("ReaderAhead","PCM cache hit chars=${text.length} bytes=${cached.size} entries=${hit.entries} retainedBytes=${hit.retainedBytes}")
         var offset=0
@@ -455,15 +372,15 @@ object SupertonicTTS {
 
         try {
             val context = routeContext(stylePath)
-            if (context != null && AssetManager.isRussianModel(context)) {
+            if (context != null) {
                 val sourceRate = when { AssetManager.isSilero(context) -> 48000; AssetManager.isTera(context) -> 44100; else -> 24000 }
                 val targetRate = getAudioSampleRate()
                 val converter = if (sourceRate != targetRate) com.brahmadeo.supertonic.tts.utils.StreamingPcmResampler(sourceRate, targetRate) else null
                 // «Обработка звука»: after the resampler, at the output rate (also reads the soft-limiter switch).
                 val filters = com.brahmadeo.supertonic.tts.utils.SpeechFilters.stream(context, targetRate)
                 val reverb = room?.let { com.brahmadeo.supertonic.tts.ambience.VoiceRoom.Stream(targetRate, it, com.brahmadeo.supertonic.tts.ambience.VoiceRoom.strength(context)) }
-                val converted = java.io.ByteArrayOutputStream()
-                val routedListener = if (converter == null && filters == null && reverb == null) listener else object : ProgressListener {
+                val converted = if (converter != null || filters != null || reverb != null) java.io.ByteArrayOutputStream() else null
+                val routedListener = if (converted == null) listener else object : ProgressListener {
                     override fun onProgress(sessionId: Long, current: Int, total: Int) { listener?.onProgress(sessionId, current, total) }
                     override fun onAudioChunk(sessionId: Long, data: ByteArray) {
                         if (isCancelled()) return
@@ -504,12 +421,26 @@ object SupertonicTTS {
                 val parts = if (!lang.lowercase().startsWith("ru") && !routingText.any { it in 'Ѐ'..'ӿ' })
                     listOf(com.brahmadeo.supertonic.tts.foreign.ForeignText.Part(routingText, true))
                     else com.brahmadeo.supertonic.tts.foreign.ForeignText.split(routingText)
-                val output = java.io.ByteArrayOutputStream()
+                var firstPcm: ByteArray? = null
+                var joinedPcm: java.io.ByteArrayOutputStream? = null
+                fun collectPcm(bytes: ByteArray) {
+                    if (converted != null) return // The routed listener already collected the processed audio.
+                    val first = firstPcm
+                    if (first == null) {
+                        firstPcm = bytes
+                    } else {
+                        val joined = joinedPcm ?: java.io.ByteArrayOutputStream(first.size + bytes.size).also {
+                            it.write(first)
+                            joinedPcm = it
+                        }
+                        joined.write(bytes)
+                    }
+                }
                 for (part in parts) {
                     if (isCancelled()) return null
                     if (part.text.isBlank()) continue
                     val foreign = if (part.foreign && com.brahmadeo.supertonic.tts.foreign.ForeignTts.enabled(context)) com.brahmadeo.supertonic.tts.foreign.ForeignTts.synthesize(context,
-                        part.text, com.brahmadeo.supertonic.tts.foreign.ForeignTts.language(context, part.text, lang), speed, sourceRate, gain) else null
+                        part.text, com.brahmadeo.supertonic.tts.foreign.ForeignTts.language(context, part.text, lang), speed, sourceRate, gain, com.brahmadeo.supertonic.tts.foreign.OwnVoices.engineOf(lang)) else null
                     if (isCancelled()) return null
                     if (foreign != null) {
                         var position = 0
@@ -517,15 +448,15 @@ object SupertonicTTS {
                             val end = minOf(position + 48000, foreign.size)
                             routedListener?.onAudioChunk(sid, foreign.copyOfRange(position, end)); position = end
                         }
-                        output.write(foreign)
+                        collectPcm(foreign)
                     } else {
                         val textPart = if (part.foreign) foreignFallbackNormalizer.normalize(com.brahmadeo.supertonic.tts.foreign.ForeignText.transliterate(part.text), "ru") else part.text
                         val pcm = russian(textPart)
                         if (pcm.isEmpty()) return null
-                        output.write(pcm)
+                        collectPcm(pcm)
                     }
                 }
-                val result = if (converter == null && filters == null && reverb == null) output.toByteArray() else {
+                val result = if (converted == null) joinedPcm?.toByteArray() ?: firstPcm ?: ByteArray(0) else {
                     val rest = converter?.finish() ?: ByteArray(0)
                     val filteredTail = if (filters == null) rest else filters.feed(rest) + filters.finish()
                     val tail = reverb?.feed(filteredTail) ?: filteredTail
@@ -536,32 +467,8 @@ object SupertonicTTS {
                 com.brahmadeo.supertonic.tts.utils.DiagLog.i("BookModels", "Synthesis model=${AssetManager.getModelType(context)} rate=$sourceRate->$targetRate bytes=${result.size}")
                 return result.takeIf { it.isNotEmpty() && !isCancelled() }?.also { if(cacheKey != null) cacheAudio(cacheKey,it,preparationGeneration != null,aheadOwner) }
             }
-            // Route to the hybrid Kotlin engine if the active preset is the
-            // INT4 + INT8 VE bundle; the native Rust pipeline can't read
-            // .tflite models.
-            maybeHybridEngine()?.let { engine ->
-                return try {
-                    val data = engine.synthesize(text, lang, stylePath, speed, steps, gain, listener, sid)
-                    if (data.isNotEmpty()) data else null
-                } catch (e: Exception) {
-                    Log.e("SupertonicTTS", "Hybrid synthesis exception: ${e.message}", e)
-                    null
-                }
-            }
-
-            if (nativePtr == 0L) {
-                Log.e("SupertonicTTS", "Engine not initialized")
-                return null
-            }
-            appContext?.let { ctx ->
-                val threads = com.brahmadeo.supertonic.tts.utils.EngineThreads.selected(ctx)
-                if (nativeThreads != (threads to recommendedXnnThreads(ctx))) {
-                    val model = currentModelPath ?: return null
-                    if (!initialize(model, ctx.applicationInfo.nativeLibraryDir + "/libonnxruntime.so")) return null
-                }
-            }
-            val data = synthesize(nativePtr, text, lang, stylePath, speed, bufferDuration, steps, gain)
-            return if (data.isNotEmpty()) data else null
+            Log.e("SupertonicTTS", "No context for synthesis")
+            return null
         } catch (e: Exception) {
             Log.e("SupertonicTTS", "Native synthesis exception: ${e.message}")
             return null
@@ -572,20 +479,12 @@ object SupertonicTTS {
         }
     }
 
-    @Synchronized
-    fun getSoC(): Int {
-        if (nativePtr == 0L) return -1
-        return getSocClass(nativePtr)
-    }
-
     /** Lock-free: a cached reply must not wait while look-ahead synthesizes later text. */
     fun getAudioSampleRate(): Int {
         if (appContext?.let { AssetManager.isKokoro(it) } == true) return 24000
         if (appContext?.let { AssetManager.isPocket(it) } == true) return 24000
         if (appContext?.let { AssetManager.isSilero(it) } == true) return 48000
-        if (appContext?.let { AssetManager.isTera(it) } == true) return 44100
-        if (nativePtr == 0L) return 44100
-        return nativeSampleRate
+        return 44100
     }
 
     // True once the engine has run one full synthesize() pass since process
@@ -608,11 +507,8 @@ object SupertonicTTS {
      */
     fun prewarm(stylePath: String) {
         if (prewarmed) return
-        // For the hybrid INT4 preset the Rust nativePtr is intentionally 0 —
-        // gate on either path being ready so XNNPACK kernel compilation runs
-        // once at startup instead of on the user's first sentence.
         // maybeTeraEngine() would close a book's resident Tera engine when the main model is another one.
-        if (appContext?.let { AssetManager.isSilero(it) } != true && nativePtr == 0L && maybeHybridEngine() == null &&
+        if (appContext?.let { AssetManager.isSilero(it) } != true &&
             (appContext?.let { AssetManager.isTera(it) } != true || maybeTeraEngine() == null)) {
             Log.w("SupertonicTTS", "prewarm skipped: engine not ready")
             return
@@ -660,15 +556,6 @@ object SupertonicTTS {
             try { it.close() } catch (t: Throwable) { Log.w("SupertonicTTS", "TeraEngine close failed", t) }
             teraEngine = null
         }
-        hybridEngine?.let {
-            try { it.close() } catch (t: Throwable) { Log.w("SupertonicTTS", "HybridEngine close failed", t) }
-            hybridEngine = null
-        }
-        if (nativePtr != 0L) {
-            Log.i("SupertonicTTS", "Releasing engine: $nativePtr")
-            close(nativePtr)
-            nativePtr = 0
-        }
     }
 
     /** After a model switch the previous engine would stay resident until its idle timer
@@ -683,7 +570,6 @@ object SupertonicTTS {
             teraIdleTask?.cancel(false); teraIdleTask = null
             teraEngine?.let { runCatching { it.close() }; teraEngine = null; prewarmed = false }
         }
-        if (AssetManager.getModelType(ctx) != "android_optimized_int8") hybridEngine?.let { runCatching { it.close() }; hybridEngine = null }
         Log.i("SupertonicTTS", "Inactive engines released for model=${AssetManager.getModelType(ctx)}")
     }
 
@@ -697,10 +583,4 @@ object SupertonicTTS {
         sileroEngines.entries.removeAll { (model, engine) -> if (model !in models) { engine.close(); true } else false }
     }
 
-    @Synchronized
-    fun reset() {
-        if (nativePtr != 0L) {
-            reset(nativePtr)
-        }
-    }
 }

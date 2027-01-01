@@ -1,10 +1,10 @@
 package com.brahmadeo.supertonic.tts.books
 
 /** «Звуки событий»: audible moments the book describes (a door slams, a shot, a horse neighs), each with a short
- * sound. An occurrence is found like [ReplyIndex], by the window of [WINDOW] words where its quote starts, so any cut
- * of the text works; [hit] also says how many words into the reader's text it is (the sound waits for the voice).
- * The same sound in several places is one [Event]. Stored as sorted 8-byte keys + 2-byte event numbers, base64. */
-class EventIndex private constructor(private val keys: LongArray, private val values: ShortArray, val events: List<Event>,
+ * sound. A window of up to [WINDOW] words identifies the occurrence and an offset locates the start of the quote.
+ * The same sound in several places is one [Event]. Sorted 8-byte keys and 2-byte event numbers keep the original
+ * binary layout. New indexes carry the signed word offsets in a separate byte array. */
+class EventIndex private constructor(private val keys: BookIndexKeys, private val values: ShortArray, val events: List<Event>,
                                      /** The English prompt of every kind of action of the book: one clip per kind, played
                                       * at every place the action occurs. Kinds the closed list cannot name are made by the
                                       * second pass and live here with the rest. */
@@ -14,8 +14,9 @@ class EventIndex private constructor(private val keys: LongArray, private val va
                                      /** The cloud check of ready recordings ([com.brahmadeo.supertonic.tts.books.prepare.EventJudge]):
                                       * kind → ids of the open-bank recordings that sound like it (empty: none does, the
                                       * own clip of the kind or the generator is used). null — the book was not checked. */
-                                     val verified: Map<String, List<String>>? = null) {
-    fun withVerified(map: Map<String, List<String>>) = EventIndex(keys, values, events, kinds, custom, map)
+                                     val verified: Map<String, List<String>>? = null,
+                                     private val offsets: ByteArray? = null) {
+    fun withVerified(map: Map<String, List<String>>) = EventIndex(keys, values, events, kinds, custom, map, offsets)
     /** [id]: e<N> (the file e<N>.m4a of a book marked before kinds were shared); [sound]: the English prompt of the
      * sound; [kind]: the kind of action — one clip serves every occurrence of it. */
     data class Event(val id: String, val sound: String, val kind: String = "",
@@ -31,20 +32,24 @@ class EventIndex private constructor(private val keys: LongArray, private val va
     fun hit(text: String, before: List<String>): Hit? = hitAll(text, before, 1).firstOrNull()
 
     /** Every indexed occurrence, in reading order. No default quota per paragraph/utterance. */
-    fun hitAll(text: String, before: List<String>, limit: Int = MAX_PER_TEXT): List<Hit> {
+    fun hitAll(text: String, before: List<String>, limit: Int = MAX_PER_TEXT): List<Hit> =
+        if (keys.isEmpty() || limit <= 0) emptyList() else hitAll(WordWindows(ReplyIndex.words(text), before), limit)
+
+    internal fun hitAll(windows: WordWindows, limit: Int = MAX_PER_TEXT): List<Hit> {
         if (keys.isEmpty() || limit <= 0) return emptyList()
-        val window = ArrayDeque(before.takeLast(WINDOW - 1))
         val out = ArrayList<Hit>(minOf(limit, 4))
-        for ((n, w) in ReplyIndex.words(text).withIndex()) {
-            window.addLast(w); while (window.size > WINDOW) window.removeFirst()
-            if (window.size < WINDOW) continue
-            val i = keys.binarySearch(ReplyIndex.key(window))
+        val fullMatches = keys.lookup(windows.keys)
+        for (n in windows.words.indices) {
+            val i = if (n >= windows.firstFull) fullMatches[n - windows.firstFull] else {
+                if (!windows.noHistory || offsets == null) continue
+                keys.binarySearch(shortKey(windows.words.subList(0, n + 1)))
+            }
             if (i < 0) continue
             val event = events.getOrNull(values[i].toInt()) ?: continue
-            out += Hit(event, n)
-            if (out.size >= limit) break
+            out += Hit(event, (n + (offsets?.get(i)?.toInt() ?: 0)).coerceAtLeast(0))
+            if (offsets == null && out.size >= limit) break
         }
-        return out
+        return if (offsets == null) out else out.sortedBy { it.word }.take(limit)
     }
 
     fun toJson(): org.json.JSONObject {
@@ -57,6 +62,7 @@ class EventIndex private constructor(private val keys: LongArray, private val va
             .apply { if (kinds.isNotEmpty()) put("kinds", org.json.JSONObject().also { o -> kinds.forEach { (k, v) -> o.put(k, v) } }) }
             .apply { if (custom.isNotEmpty()) put("custom", org.json.JSONArray(custom.toList())) }
             .apply { verified?.let { v -> put("verified", org.json.JSONObject().also { o -> v.forEach { (k, ids) -> o.put(k, org.json.JSONArray(ids)) } }) } }
+            .apply { offsets?.let { put("offsets", java.util.Base64.getEncoder().encodeToString(it)) } }
             .put("index", java.util.Base64.getEncoder().encodeToString(bytes.array()))
     }
 
@@ -74,49 +80,98 @@ class EventIndex private constructor(private val keys: LongArray, private val va
         /** Exact normalized quote anchor. Unknown or rewritten quotes are refused, never guessed. */
         fun anchorStart(words: List<String>, quote: List<String>): Int? {
             if (words.isEmpty() || quote.isEmpty()) return null
-            find(words, quote)?.let { return it }
-            return null
+            if (words.size >= 32) {
+                val match = NativeBookIndex.uniqueQuote(words.joinToString(" ").toCharArray(), quote.joinToString(" ").toCharArray())
+                if (match != null) return match.takeIf { it >= 0 }
+            }
+            return find(words, quote)
         }
+
+        private fun shortKey(window: Collection<String>) = BookFingerprint.hash("\u0001event " + window.joinToString(" "))
 
         private fun find(words: List<String>, part: List<String>): Int? {
             if (part.isEmpty() || part.size > words.size) return null
+            var found: Int? = null
             for (s in 0..words.size - part.size) {
                 var same = true
                 for (i in part.indices) if (words[s + i] != part[i]) { same = false; break }
-                if (same) return s
+                if (same) {
+                    if (found != null) return null
+                    found = s
+                }
             }
-            return null
+            return found
         }
 
         /** Feed every paragraph in reading order with its events: (quote, event number). */
         class Builder(private val events: List<Event>, private val kinds: Map<String, String> = emptyMap(),
                       private val custom: Set<String> = emptySet()) {
+            private data class Candidate(val key: Long, val offset: Int)
+            private data class Mark(val event: Int, val candidates: List<Candidate>)
             private val before = ArrayDeque<String>()
-            private val entries = HashMap<Long, Int>()
+            private val paragraphs = ArrayList<String>()
+            private val pending = ArrayList<Mark>()
+
+            private fun key(words: List<String>, end: Int): Long {
+                val window = words.subList(maxOf(0, end - WINDOW + 1), end + 1)
+                return if (window.size == WINDOW) ReplyIndex.key(window) else shortKey(window)
+            }
+
+            private fun remember(history: ArrayDeque<String>, words: List<String>) {
+                for (w in words.takeLast(WINDOW - 1)) {
+                    history.addLast(w)
+                    while (history.size > WINDOW - 1) history.removeFirst()
+                }
+            }
+
             fun add(paragraph: String, marks: List<Pair<String, Int>>) {
+                if (events.isEmpty()) return
+                paragraphs += paragraph
                 val words = ReplyIndex.words(paragraph)
                 val full = before.toList() + words
                 val p = before.size
                 for ((quote, event) in marks) {
-                    val q = ReplyIndex.words(quote)
-                    if (q.isEmpty()) continue
-                    // An unanchored quote is not an event at the paragraph start: refuse it.
-                    val start = anchorStart(words, q) ?: continue
-                    // The first window that ends inside the quote (its first words with the ones before). Two actions of
-                    // one sentence can end in the same window; then the neighbouring window keeps both findable.
-                    val first = p + start + minOf(WINDOW - 1, q.size - 1)
-                    for (delta in intArrayOf(0, 1, 2, 3, -1, -2)) {
+                    val start = anchorStart(words, ReplyIndex.words(quote)) ?: continue
+                    val anchor = p + start
+                    val first = maxOf(anchor, minOf(WINDOW - 1, full.lastIndex))
+                    val candidates = listOf(0, 1, 2, 3, -1, -2).mapNotNull { delta ->
                         val end = first + delta
-                        if (end - WINDOW + 1 < 0 || end >= p + words.size) continue
-                        if (entries.putIfAbsent(ReplyIndex.key(full.subList(end - WINDOW + 1, end + 1)), event) == null) break
+                        if (end !in p until full.size || end < anchor) null
+                        else Candidate(key(full, end), anchor - end)
                     }
+                    pending += Mark(event, candidates)
                 }
-                for (w in words) { before.addLast(w); while (before.size > WINDOW - 1) before.removeFirst() }
+                remember(before, words)
             }
+
             fun build(): EventIndex {
+                // Count only candidate windows. The temporary memory follows the number of marks.
+                val counts = HashMap<Long, Int>()
+                for (mark in pending) for (candidate in mark.candidates) counts[candidate.key] = 0
+                if (counts.isEmpty()) return EventIndex(BookIndexKeys(LongArray(0)), ShortArray(0), events, kinds, custom)
+                val history = ArrayDeque<String>()
+                fun count(key: Long) { counts.computeIfPresent(key) { _, n -> minOf(2, n + 1) } }
+                for (paragraph in paragraphs) {
+                    val words = ReplyIndex.words(paragraph)
+                    val full = history.toList() + words
+                    for (end in history.size until full.size) {
+                        count(key(full, end))
+                        val prefixSize = end - history.size + 1
+                        if (history.isNotEmpty() && prefixSize < WINDOW) count(shortKey(words.subList(0, prefixSize)))
+                    }
+                    remember(history, words)
+                }
+                val entries = HashMap<Long, Pair<Int, Int>>()
+                for (mark in pending) {
+                    val at = mark.candidates.firstOrNull { counts[it.key] == 1 && it.key !in entries } ?: continue
+                    entries[at.key] = mark.event to at.offset
+                }
                 val sorted = entries.entries.sortedBy { it.key }
-                return EventIndex(LongArray(sorted.size) { sorted[it].key }, ShortArray(sorted.size) { sorted[it].value.toShort() }, events, kinds, custom)
+                return EventIndex(BookIndexKeys(LongArray(sorted.size) { sorted[it].key }),
+                    ShortArray(sorted.size) { sorted[it].value.first.toShort() }, events, kinds, custom,
+                    offsets = ByteArray(sorted.size) { sorted[it].value.second.toByte() })
             }
+
         }
 
         fun parse(o: org.json.JSONObject): EventIndex {
@@ -140,9 +195,14 @@ class EventIndex private constructor(private val keys: LongArray, private val va
             val custom = o.optJSONArray("custom")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty()
             val verified = o.optJSONObject("verified")?.let { v -> v.keys().asSequence().filter { EventKinds.KEY.matches(it) }
                 .associateWith { k -> v.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty() } }
-            return EventIndex(keys, values, events, kinds, custom, verified)
+            val offsets = o.optString("offsets").takeIf { it.isNotEmpty() }?.let {
+                java.util.Base64.getDecoder().decode(it).also { shifts ->
+                    require(shifts.size == n && shifts.all { shift -> shift in -6..0 }) { "Некорректные позиции событий" }
+                }
+            }
+            return EventIndex(BookIndexKeys(keys), values, events, kinds, custom, verified, offsets)
         }
 
-        val EMPTY = EventIndex(LongArray(0), ShortArray(0), emptyList())
+        val EMPTY = EventIndex(BookIndexKeys(LongArray(0)), ShortArray(0), emptyList())
     }
 }

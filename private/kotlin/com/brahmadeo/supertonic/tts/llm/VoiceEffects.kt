@@ -30,7 +30,11 @@ object VoiceEffects {
      * речи. 0 — выключено, 200 — вдвое сильнее. Входит в ключ звука через скорость и громкость. */
     const val EXPRESSIVENESS = "voice_expressiveness"
     fun expressiveness(ctx: Context) = prefs(ctx).getInt(EXPRESSIVENESS, 100).coerceIn(0, 200) / 100f
-    fun gainOf(d: Delivery, k: Float) = (1f + (d.gain - 1f) * k).coerceIn(0.3f, 2f)
+    fun gainOf(d: Delivery, k: Float): Float {
+        val raw = (1f + (d.gain - 1f) * k).coerceIn(0.3f, 2f)
+        // «Домашний уют» / «Умный сон»: без резких криков и с мягким выравниванием шёпота.
+        return if (com.brahmadeo.supertonic.tts.service.SleepTimer.isCozyVoice()) raw.coerceIn(0.80f, 1.02f) else raw
+    }
     fun speedOf(d: Delivery, k: Float) = (1f + (d.speed - 1f) * k).coerceIn(0.75f, 1.3f)
 
     const val REMARKS = "voice_delivery_remarks"
@@ -464,6 +468,9 @@ object VoiceEffects {
     /** 16-bit mono PCM → interleaved stereo with [pan] (−1 left … 1 right); the middle keeps full level in both. */
     fun stereo(mono: ByteArray, pan: Float): ByteArray {
         val left = (1f - pan.coerceAtLeast(0f)); val right = (1f + pan.coerceAtMost(0f))
+        if (mono.size >= 512) {
+            com.brahmadeo.supertonic.tts.utils.NativeAudioDsp.stereo(mono, left, right)?.let { return it }
+        }
         val out = ByteArray(mono.size * 2)
         var i = 0; var o = 0
         while (i + 1 < mono.size) {

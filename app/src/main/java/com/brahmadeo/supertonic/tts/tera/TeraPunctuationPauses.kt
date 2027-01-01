@@ -93,14 +93,23 @@ object TeraPunctuationPauses {
 
     /** Add only the missing silence; retain natural model pauses already present. */
     fun missingSilenceSamples(pcm: ByteArray, pauseMs: Int, sampleRate: Int = 44100): Int {
+        val needed = sampleRate.toLong() * pauseMs / 1000
+        if (needed <= 0) return 0
+        // Most fragments end with very few quiet samples. Cross JNI only when the tail is long.
         var silentSamples = 0
         var offset = pcm.size - 2
-        while (offset >= 0) {
+        while (offset >= 0 && silentSamples < needed) {
             val sample = ((pcm[offset].toInt() and 255) or (pcm[offset + 1].toInt() shl 8)).toShort().toInt()
             if (abs(sample) > 160) break
             silentSamples++
             offset -= 2
+            if (silentSamples == 256 && offset >= 0 && needed > silentSamples) {
+                val limit = minOf(needed, pcm.size.toLong() / 2).toInt()
+                com.brahmadeo.supertonic.tts.utils.NativeAudioDsp.trailingSilence(pcm, limit)?.let {
+                    return (needed - it).coerceAtLeast(0).toInt()
+                }
+            }
         }
-        return (sampleRate.toLong() * pauseMs / 1000 - silentSamples).coerceAtLeast(0).toInt()
+        return (needed - silentSamples).coerceAtLeast(0).toInt()
     }
 }

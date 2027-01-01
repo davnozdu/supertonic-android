@@ -35,6 +35,9 @@ import kotlin.math.sqrt
 class VoiceAskActivity : ComponentActivity() {
     private enum class Stage { NO_MODEL, PERMISSION, LISTENING, RECOGNISING, DONE, ERROR }
 
+    /** Просто текст для того, кто позвал: без книги и ответа. */
+    private val dictate get() = intent.getBooleanExtra("dictate", false)
+
     private var stage by mutableStateOf(Stage.LISTENING)
     private var level by mutableFloatStateOf(0f)
     private var heard by mutableStateOf("")
@@ -42,7 +45,7 @@ class VoiceAskActivity : ComponentActivity() {
     @Volatile private var stopRequested = false
 
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) listen() else { stage = Stage.ERROR; message = "Без доступа к микрофону голосовой вопрос невозможен." }
+        if (granted) listen() else { stage = Stage.ERROR; message = "Без доступа к микрофону голосовой ввод невозможен." }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,10 +55,10 @@ class VoiceAskActivity : ComponentActivity() {
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         setContent { SupertonicTheme { Surface(shape = MaterialTheme.shapes.large) {
             Column(Modifier.padding(24.dp).widthIn(min = 280.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Спросить о книге", style = MaterialTheme.typography.titleLarge)
+                Text(if (dictate) "Диктовка" else "Спросить о книге", style = MaterialTheme.typography.titleLarge)
                 when (stage) {
                     Stage.NO_MODEL -> {
-                        Text("Для голосового вопроса нужна модель распознавания речи GigaAM-v3 (≈${GigaAm.SIZE_MB} МБ). " +
+                        Text("Для голосового ввода нужна модель распознавания речи GigaAM v4 (≈${GigaAm.SIZE_MB} МБ). " +
                             "Скачайте её: Skaz → «Умная книга» → «Голосовой ввод».")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { finish() }) { Text("Закрыть") }
@@ -64,7 +67,7 @@ class VoiceAskActivity : ComponentActivity() {
                     }
                     Stage.PERMISSION -> Text("Разрешите доступ к микрофону.")
                     Stage.LISTENING -> {
-                        Text("Говорите. Запись закончится сама после паузы.")
+                        Text(if (dictate) "Говорите до 25 секунд, запись закончится сама после паузы. Продолжить можно ещё раз: текст добавится." else "Говорите. Запись закончится сама после паузы.")
                         LinearProgressIndicator(progress = { level }, modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { stopRequested = true; heard = ""; finish() }) { Text("Отмена") }
@@ -77,7 +80,7 @@ class VoiceAskActivity : ComponentActivity() {
                         Text(message)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { finish() }) { Text("Закрыть") }
-                            if (SmartRecap.questions(this@VoiceAskActivity)) {
+                            if (dictate || SmartRecap.questions(this@VoiceAskActivity)) {
                                 Button(onClick = { startFlow() }) { Text("Ещё раз") }
                             }
                         }
@@ -90,7 +93,7 @@ class VoiceAskActivity : ComponentActivity() {
 
     private fun startFlow() {
         when {
-            !SmartRecap.questions(this) -> { stage = Stage.ERROR; message = "Вопросы о книге выключены: Skaz → «Умная книга» → «Вопросы о книге»." }
+            !dictate && !SmartRecap.questions(this) -> { stage = Stage.ERROR; message = "Вопросы о книге выключены: Skaz → «Умная книга» → «Вопросы о книге»." }
             !GigaAm.ready(this) -> stage = Stage.NO_MODEL
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> {
                 stage = Stage.PERMISSION; permission.launch(Manifest.permission.RECORD_AUDIO)
@@ -114,7 +117,8 @@ class VoiceAskActivity : ComponentActivity() {
             if (samples.isEmpty()) { stage = Stage.ERROR; message = "Ничего не услышал. Говорите ближе к телефону."; return@launch }
             stage = Stage.RECOGNISING
             val text = withContext(Dispatchers.Default) { runCatching { GigaAm.recognize(this@VoiceAskActivity, samples) }.getOrNull() }
-            if (text.isNullOrBlank()) { stage = Stage.ERROR; message = "Не удалось разобрать вопрос. Попробуйте ещё раз."; return@launch }
+            if (text.isNullOrBlank()) { stage = Stage.ERROR; message = "Не удалось разобрать слова. Попробуйте ещё раз."; return@launch }
+            if (dictate) { setResult(RESULT_OK, Intent().putExtra("text", text)); finish(); return@launch }
             heard = text; stage = Stage.DONE
             ask(text)
             kotlinx.coroutines.delay(1200)
@@ -130,14 +134,14 @@ class VoiceAskActivity : ComponentActivity() {
     }
 
     private fun record(): FloatArray? {
-        val rate = GigaAmFeatures.SAMPLE_RATE
+        val rate = GigaAm.SAMPLE_RATE
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val recorder = try {
             @Suppress("MissingPermission")
             AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, rate))
         } catch (_: Exception) { return null }
         if (recorder.state != AudioRecord.STATE_INITIALIZED) { recorder.release(); return null }
-        val out = ShortArray(rate * MAX_MS / 1000)
+        val out = ShortArray(rate * (if (dictate) 25_000 else MAX_MS) / 1000)
         var n = 0
         val chunk = ShortArray(rate / 20) // 50 ms
         var floor = Float.MAX_VALUE
@@ -156,7 +160,7 @@ class VoiceAskActivity : ComponentActivity() {
                 val loud = rms > maxOf(floor * 3f, 0.01f)
                 level = (rms / maxOf(floor * 12f, 0.08f)).coerceIn(0f, 1f)
                 if (loud) { spoke = true; quietMs = 0 } else quietMs += 50
-                if (spoke && quietMs >= 1200) break
+                if (spoke && quietMs >= (if (dictate) 2500 else 1200)) break
                 if (!spoke && elapsed >= WAIT_MS) return FloatArray(0)
             }
         } finally { runCatching { recorder.stop() }; recorder.release() }

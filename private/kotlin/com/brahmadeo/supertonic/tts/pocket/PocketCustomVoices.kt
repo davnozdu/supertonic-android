@@ -25,6 +25,16 @@ object PocketCustomVoices {
     const val PREFIX = TeraCustomVoices.PREFIX
     private const val RATE = PocketVoicePrep.RATE
 
+    /** Образец для одной открытки: в списках голосов его нет, удаляется вместе с ней. Дефис в обычные имена не попадает. */
+    private const val CARD = "${PREFIX}card-"
+    fun isCard(name: String) = name.startsWith(CARD)
+    fun saveCard(context: Context, clip: FloatArray): String = store(context, clip) { hash -> CARD + hash }
+    /** Удаляет образцы открыток, которых нет в [keep]; недавние не трогает: их открытку ещё собирают. */
+    fun sweepCards(context: Context, keep: Set<String>, olderMs: Long) {
+        dir(context).listFiles { f -> isCard(f.name) }.orEmpty().filter { it.nameWithoutExtension !in keep && System.currentTimeMillis() - it.lastModified() >= olderMs }
+            .forEach { delete(context, it.nameWithoutExtension) }
+    }
+
     class Failure(message: String) : Exception(message)
 
     fun dir(context: Context) = File(PocketDownload.root(context), "custom")
@@ -32,7 +42,7 @@ object PocketCustomVoices {
     fun file(context: Context, name: String) = File(dir(context), "$name.wav")
 
     fun installed(context: Context): List<String> =
-        dir(context).listFiles { f -> f.isFile && f.name.endsWith(".wav") && isCustom(f.name) && f.length() > 44 + RATE * 2 }
+        dir(context).listFiles { f -> f.isFile && f.name.endsWith(".wav") && isCustom(f.name) && !isCard(f.name) && f.length() > 44 + RATE * 2 }
             .orEmpty().map { it.nameWithoutExtension }.sorted()
 
     fun delete(context: Context, name: String) {
@@ -64,6 +74,14 @@ object PocketCustomVoices {
         return Draft(titleOf(context, uri), PocketVoicePrep.clean(d.x), report)
     }
 
+    /** The same for sound just taken from the microphone. */
+    fun analyse(title: String, mono: FloatArray, rate: Int): Draft {
+        val (fixed, runs) = PocketVoicePrep.declip(mono)
+        val x = PocketVoicePrep.resample(fixed, rate, RATE)
+        if (x.size < RATE) throw Failure("запись короче секунды")
+        return Draft(title, PocketVoicePrep.clean(x), PocketVoicePrep.check(x, rate, runs))
+    }
+
     /** The voice: 6–10 s of the draft by [part] ([PocketVoicePrep.PART_AUTO] — the cleanest). Throws [Failure]. */
     fun piece(draft: Draft, part: Int): FloatArray =
         try { PocketVoicePrep.pick(draft.x, part) } catch (e: PocketVoicePrep.Failure) { throw Failure(e.message ?: "запись не подходит") }
@@ -76,10 +94,14 @@ object PocketCustomVoices {
 
     /** Saves [clip] as a voice; returns its name. */
     fun save(context: Context, draft: Draft, clip: FloatArray): String {
+        val clean = draft.title.replace(Regex("""[^\p{L}\p{N}]+"""), "_").trim('_').removePrefix(PREFIX).take(32).ifEmpty { "voice" }
+        return store(context, clip) { hash -> "$PREFIX${clean}_$hash" }
+    }
+
+    private fun store(context: Context, clip: FloatArray, named: (String) -> String): String {
         val pcm = pcm16(clip)
         val hash = MessageDigest.getInstance("SHA-256").digest(pcm).take(3).joinToString("") { "%02x".format(it.toInt() and 255) }
-        val clean = draft.title.replace(Regex("""[^\p{L}\p{N}]+"""), "_").trim('_').removePrefix(PREFIX).take(32).ifEmpty { "voice" }
-        val name = "$PREFIX${clean}_$hash"
+        val name = named(hash)
         val dir = dir(context).apply { mkdirs() }
         val temporary = File(dir, ".import-$name.wav")
         temporary.writeBytes(wavHeader(pcm.size) + pcm)

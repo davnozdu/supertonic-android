@@ -31,6 +31,7 @@ class SmartBookProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val ctx = context ?: return null
         val uid = android.os.Binder.getCallingUid()
+        if (method == "narrator") return if (raya(ctx, uid)) narrator(ctx, arg.orEmpty()) else null
         if (!isAllowedCaller(ctx, uid)) return null
         return when (method) {
             "state" -> {
@@ -70,12 +71,55 @@ class SmartBookProvider : ContentProvider() {
             // its scene and its sound cues must wait for this moment, not for the request). arg: the sentence text.
             "paused" -> {
                 com.brahmadeo.supertonic.tts.music.BackgroundMusic.readerPaused()
+                com.brahmadeo.supertonic.tts.service.SleepTimer.noteReadingStopped()
                 Bundle()
             }
             "playing" -> {
                 com.brahmadeo.supertonic.tts.music.BackgroundMusic.playingNow(arg.orEmpty())
+                com.brahmadeo.supertonic.tts.service.SleepTimer.noteReadingActivity(ctx)
                 Bundle()
             }
+            // Watch sleep / Smart Pause status as JSON for KOReader sleep recovery.
+            // arg: "refresh" or JSON {"refresh":true,"from":ms,"to":ms}.
+            "sleep_status" -> {
+                var force = arg == "refresh"
+                var fromMs = 0L
+                var toMs = 0L
+                if (arg != null && arg.trimStart().startsWith("{")) {
+                    runCatching {
+                        val o = org.json.JSONObject(arg)
+                        force = o.optBoolean("refresh", false)
+                        fromMs = o.optLong("from", 0L)
+                        toMs = o.optLong("to", 0L)
+                    }
+                }
+                Bundle().apply {
+                    putString("json", SleepJournal.statusJson(ctx, forceWatchRefresh = force, trailFromMs = fromMs, trailToMs = toMs))
+                }
+            }
+            // KOReader reports manual user interaction (start/resume/tap/page turn) to keep Smart Pause awake.
+            "sleep_activity" -> {
+                com.brahmadeo.supertonic.tts.service.SleepTimer.manualResume()
+                com.brahmadeo.supertonic.tts.service.SleepTimer.noteUserInteraction(ctx)
+                Bundle()
+            }
+            // Extend an active fade-out / timer from KOReader.
+            "sleep_extend" -> {
+                com.brahmadeo.supertonic.tts.service.SleepTimer.extendFromFade(ctx)
+                Bundle()
+            }
+            // Mark a sleep session timestamp (ms) as handled so KOReader won't re-prompt for the same night.
+            "sleep_ack" -> {
+                arg?.toLongOrNull()?.let { SleepJournal.acknowledge(ctx, it) }
+                Bundle()
+            }
+            // Where a tale or a book of «Рая» was left: kept here for every program of the bridge, and asked back at the next start.
+            "reading_save", "reading" -> runCatching {
+                val o = org.json.JSONObject(arg.orEmpty().ifBlank { "{}" })
+                val found = if (method == "reading") com.brahmadeo.supertonic.tts.bridge.ReadingJournal.find(com.brahmadeo.supertonic.tts.bridge.ReadingJournal.all(ctx), o)
+                    else com.brahmadeo.supertonic.tts.bridge.ReadingJournal.save(ctx, o, "org.koreader.launcher")?.also { com.brahmadeo.supertonic.tts.bridge.BridgeEvents.reading(ctx, it, "org.koreader.launcher") }
+                Bundle().apply { putString("json", found?.toString().orEmpty()); putString("text", found?.optString("place").orEmpty()) }
+            }.getOrNull()
             "pause", "resume", "stop", "replay" -> {
                 onMain {
                     when (method) {
@@ -91,6 +135,23 @@ class SmartBookProvider : ContentProvider() {
         }
     }
 
+    private fun raya(ctx: android.content.Context, uid: Int) = ctx.packageManager.getPackagesForUid(uid).orEmpty().any { it == RAYA }
+
+    /** «Рая» hands a tale to KOReader: [arg] {"file": SHA-256 of the book's file, "voice": a voice name of this engine}.
+     * The answer «voice» is what KOReader is to read with: «Skaz Мультиголос» when the book is prepared (its narrator is
+     * then this voice, the characters keep their own), otherwise the voice itself. */
+    private fun narrator(ctx: android.content.Context, arg: String): Bundle? = runCatching {
+        val o = org.json.JSONObject(arg)
+        val name = o.optString("voice")
+        val book = com.brahmadeo.supertonic.tts.books.BookLibrary.byFile(ctx, o.optString("file"))
+        val prepared = book != null && com.brahmadeo.supertonic.tts.llm.LlmSettings.multiVoiceEnabled(ctx) &&
+            com.brahmadeo.supertonic.tts.books.BookVoices.narrate(ctx, book, name.substringAfter("-supertonic-"))
+        Bundle().apply {
+            putString("voice", if (prepared) com.brahmadeo.supertonic.tts.foreign.MultilingualVoice.NAME else name)
+            putInt("prepared", if (prepared) 1 else 0)
+        }
+    }.getOrElse { android.util.Log.w("SmartBookProvider", "narrator: ${it.javaClass.simpleName}"); null }
+
     /** SmartSpeech lives on the main thread; the caller waits a moment so the next «state» already sees the change. */
     private fun onMain(action: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -103,6 +164,7 @@ class SmartBookProvider : ContentProvider() {
     }
 
     companion object {
+        private const val RAYA = "com.davnozdu.openvision"
         internal val ALLOWED_PACKAGES = setOf(
             "org.koreader.launcher",
             "org.koreader.launcher.fdroid",

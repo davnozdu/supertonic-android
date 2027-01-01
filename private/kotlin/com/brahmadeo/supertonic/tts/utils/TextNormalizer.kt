@@ -349,7 +349,7 @@ class TextNormalizer {
                 t = RussianBookNormalizer.normalize(t)
                 if (sileroOnly) {
                     // «Умная книга»: the retelling is stressed by Silero Stress alone (its accentor, homographs and ё).
-                    context?.let { t = com.brahmadeo.supertonic.tts.local.LocalRussianStress.apply(it, t, force = true) }
+                    context?.let { t = com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.mark(it, t, yo = true) ?: com.brahmadeo.supertonic.tts.local.LocalRussianStress.apply(it, t, force = true) }
                 } else if (!skipStress) {
                     // Without an LLM only the dictionaries' ё applies (Silero's table; names with their own switch).
                     val restoreYo = context?.let { StressOptions.yoSilero(it) } ?: true
@@ -362,7 +362,7 @@ class TextNormalizer {
                     // RUAccent's dictionary and Silero Stress vote; without an LLM a disagreement takes RUAccent's mark.
                     context?.let { t = com.brahmadeo.supertonic.tts.local.RussianStressVote.offline(it, t) }
                     // «Буква ё: словарь Silero» works without «Silero Stress» too (as in the cloud path): its safe table.
-                    context?.takeIf { restoreYo && !StressOptions.silero(it) }?.let { ctx ->
+                    context?.takeIf { restoreYo && !StressOptions.silero(it) && !com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.active(it) }?.let { ctx ->
                         t = YoRestore.apply(t, setOf("все", "узнает", "берет"),
                             com.brahmadeo.supertonic.tts.llm.StressCheck.explicitOccurrences(named)) {
                             com.brahmadeo.supertonic.tts.local.LocalRussianStress.yoForm(ctx, it) }

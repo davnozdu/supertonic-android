@@ -19,6 +19,7 @@ internal class NativePocketTts(
     private val lifetime = java.util.concurrent.locks.ReentrantReadWriteLock()
 
     init {
+        System.loadLibrary("onnxruntime") // before the JNI that links it (the Supertonic engine used to load it first)
         System.loadLibrary("pockettts_jni")
         handle = nativeCreate(
             modelsDir,

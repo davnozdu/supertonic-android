@@ -15,7 +15,14 @@ object BookLibrary {
     data class Entry(val id: Long, val title: String, val author: String, val characters: Int, val sections: Int, val added: Long)
     data class Hit(val book: Long, val section: String)
     @Volatile private var helper: Helper? = null
-    private val packages = java.util.concurrent.ConcurrentHashMap<Long, BookPackage>()
+    /** Parsed books, the latest used ones only (a novel with prepared text is about 10 MB). Not fewer than the book being
+     * read plus the four a short sentence is looked for in (LlmPreparation), or they would be parsed again every time. */
+    private const val MAX_PACKAGES = 6
+    private val packages: MutableMap<Long, BookPackage> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<Long, BookPackage>(8, .75f, true) {
+            override fun removeEldestEntry(e: MutableMap.MutableEntry<Long, BookPackage>?) = size > MAX_PACKAGES
+        })
+    fun trimMemory() = packages.clear()
 
     private class Helper(context: Context) : SQLiteOpenHelper(context, File(context.noBackupFilesDir, "books.db").path, null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
@@ -119,6 +126,10 @@ object BookLibrary {
         arrayOf(id.toString())).use { if (it.moveToFirst()) it.getString(0) else null }?.also { shas[id] = it }
     fun fileSha(context: Context, id: Long): String? = db(context).rawQuery("SELECT file_sha FROM books WHERE id=?",
         arrayOf(id.toString())).use { if (it.moveToFirst()) it.getString(0) else null }
+
+    /** The book prepared from the file with this SHA-256 (the newest one), or null. */
+    fun byFile(context: Context, fileSha: String): Long? = db(context).rawQuery("SELECT id FROM books WHERE file_sha=? ORDER BY added DESC LIMIT 1",
+        arrayOf(fileSha.lowercase())).use { if (it.moveToFirst()) it.getLong(0) else null }
 
     /** Every book: row id -> content_sha256. */
     fun contentShas(context: Context): Map<Long, String> = db(context).rawQuery("SELECT id, content_sha FROM books", null).use { c ->

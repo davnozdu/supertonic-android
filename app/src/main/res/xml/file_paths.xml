@@ -4,4 +4,6 @@
     <cache-path name="cache_tts" path="tts_output/" />
     <cache-path name="release_updates" path="updates/" />
     <cache-path name="books" path="books/" />
+    <cache-path name="debug_logs" path="debug/" />
+    <files-path name="cards" path="cards/" />
 </paths>

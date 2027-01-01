@@ -4,33 +4,33 @@ package com.brahmadeo.supertonic.tts.books
  * 2 — страшно / напряжённо, 3 — пик). Ставит LLM при разметке сцен по самому тексту, для любого жанра: тревога в
  * детективе, страх в ужасах, ссора в романе. Ищется окнами слов, как [MoodIndex] (каждое второе слово); хранится
  * отсортированными 8-байтными ключами и уровнем в 1 байт, base64. Плеер по уровню плавно меняет силу музыки. */
-class TensionIndex private constructor(private val keys: LongArray, private val levels: ByteArray,
-                                       private val beatKeys: LongArray = LongArray(0), private val beatKinds: ByteArray = ByteArray(0)) {
+class TensionIndex private constructor(private val keys: BookIndexKeys, private val levels: ByteArray,
+                                       private val beatKeys: BookIndexKeys = BookIndexKeys(LongArray(0)), private val beatKinds: ByteArray = ByteArray(0)) {
 
     /** «Удар» в начале абзаца книги: смена места, вход в кульминацию, развязка (музыкальная перебивка). Ищется только
      * по первым словам самого [text] — кусок читалки, начинающийся с этого абзаца; иначе null. */
-    fun beat(text: String): Int? {
+    fun beat(text: String): Int? =
+        if (beatKeys.isEmpty()) null else beat(WordWindows(ReplyIndex.words(text), emptyList()))
+
+    internal fun beat(windows: WordWindows): Int? {
         if (beatKeys.isEmpty()) return null
-        val words = ReplyIndex.words(text).take(BEAT_WORDS + WINDOW - 1)
-        if (words.size < WINDOW) return null
-        for (i in 0..words.size - WINDOW) {
-            val k = beatKeys.binarySearch(ReplyIndex.key(words.subList(i, i + WINDOW)))
-            if (k >= 0) return beatKinds[k].toInt()
-        }
-        return null
+        val end = minOf(windows.words.size, BEAT_WORDS + WINDOW - 1)
+        val count = (end - WINDOW + 1).coerceAtLeast(0)
+        val queries = LongArray(count) { windows[it + WINDOW - 1] }
+        val match = beatKeys.lookup(queries).firstOrNull { it >= 0 } ?: return null
+        return beatKinds[match].toInt()
     }
 
     /** Уровень [text] после слов [before]: самый частый среди найденных окон; при равенстве — больший (нагнетание
      * важнее), null — ни одного окна не узнано (уровень остаётся прежним). */
-    fun find(text: String, before: List<String>): Int? {
+    fun find(text: String, before: List<String>): Int? =
+        if (keys.isEmpty()) null else find(WordWindows(ReplyIndex.words(text), before))
+
+    internal fun find(windows: WordWindows): Int? {
         if (keys.isEmpty()) return null
-        val window = ArrayDeque(before.takeLast(WINDOW - 1))
         val votes = IntArray(LEVELS)
         var any = false
-        for (w in ReplyIndex.words(text)) {
-            window.addLast(w); while (window.size > WINDOW) window.removeFirst()
-            if (window.size < WINDOW) continue
-            val i = keys.binarySearch(ReplyIndex.key(window))
+        for (i in keys.lookup(windows.keys)) {
             if (i >= 0) { votes[levels[i].toInt()]++; any = true }
         }
         if (!any) return null
@@ -85,8 +85,8 @@ class TensionIndex private constructor(private val keys: LongArray, private val 
             fun build(): TensionIndex {
                 val sorted = entries.entries.sortedBy { it.key }
                 val b = beats.entries.sortedBy { it.key }
-                return TensionIndex(LongArray(sorted.size) { sorted[it].key }, ByteArray(sorted.size) { sorted[it].value.toByte() },
-                    LongArray(b.size) { b[it].key }, ByteArray(b.size) { b[it].value.toByte() })
+                return TensionIndex(BookIndexKeys(LongArray(sorted.size) { sorted[it].key }), ByteArray(sorted.size) { sorted[it].value.toByte() },
+                    BookIndexKeys(LongArray(b.size) { b[it].key }), ByteArray(b.size) { b[it].value.toByte() })
             }
         }
 
@@ -108,9 +108,9 @@ class TensionIndex private constructor(private val keys: LongArray, private val 
                 for (i in 0 until n2) { k[i] = bb.long; v[i] = bb.get(); require(i == 0 || k[i] > k[i - 1]) }
                 k to v
             }.getOrNull() }
-            return if (beats == null) TensionIndex(keys, levels) else TensionIndex(keys, levels, beats.first, beats.second)
+            return if (beats == null) TensionIndex(BookIndexKeys(keys), levels) else TensionIndex(BookIndexKeys(keys), levels, BookIndexKeys(beats.first), beats.second)
         }
 
-        val EMPTY = TensionIndex(LongArray(0), ByteArray(0))
+        val EMPTY = TensionIndex(BookIndexKeys(LongArray(0)), ByteArray(0))
     }
 }

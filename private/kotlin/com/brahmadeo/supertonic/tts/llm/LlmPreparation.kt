@@ -160,6 +160,8 @@ object LlmPreparation {
     private val readerRequestContext = ReaderRequestContext()
     fun clearReaderHistory(uid: Int) = readerRequestContext.clear(uid)
     const val DIRECT_KEY = "reader_direct_offline"
+    /** [uid] sends one sentence at a time, each with QUEUE_FLUSH (Readest). */
+    fun oneAtATime(uid: Int): Boolean = readerStyle.oneAtATime(uid)
     /** Records how app [uid] queues text; true when the text should not wait for the LLM («Не ждать LLM в читалках
      * без очереди», on by default): the app sends one utterance at a time, so nothing can be prepared ahead. */
     fun directReader(ctx: Context, caller: Any, uid: Int, text: String, flush: Boolean): Boolean {
@@ -416,6 +418,13 @@ object LlmPreparation {
         initialize(ctx)
         val options = com.brahmadeo.supertonic.tts.utils.StressOptions
         val yoSilero = options.yoSilero(ctx)
+        if (com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.active(ctx)) {
+            val out = texts.map { source ->
+                val withNames = if (options.names(ctx)) com.brahmadeo.supertonic.tts.utils.RussianNames.restore(ctx, source, true, true, StressCheck.explicitOccurrences(source)) else source
+                com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.finish(ctx, source, withNames, yoSilero, bookNames)
+            }
+            if (out.none { it == null }) return out.map { it!! }
+        }
         val named = texts.map { source ->
             val explicit = StressCheck.explicitOccurrences(source)
             val withNames = if (options.names(ctx)) com.brahmadeo.supertonic.tts.utils.RussianNames.restore(ctx, source, true, true, explicit) else source
@@ -603,7 +612,7 @@ object LlmPreparation {
         LlmMode.LOCAL -> listOf("local")
         LlmMode.OLLAMA -> listOf("ollama", "local")
         LlmMode.GEMINI -> listOf("gemini", "local")
-        LlmMode.DEEPSEEK, LlmMode.APINEX, LlmMode.TOKENHARBOR, LlmMode.CUSTOM, LlmMode.AUTO -> c.cloudOrder() + "local"
+        LlmMode.DEEPSEEK, LlmMode.APINEX, LlmMode.TOKENHARBOR, LlmMode.CUSTOM, LlmMode.CHATGPT, LlmMode.AUTO -> c.cloudOrder() + "local"
     }
     private fun needsRoleRecovery(c: LlmConfig, results: List<Result>): Boolean =
         c.multiVoice && c.mode !in listOf(LlmMode.OFF, LlmMode.LOCAL) && results.any {
@@ -648,7 +657,7 @@ object LlmPreparation {
                     minOf(8000L, (if(provider=="local") deadline else cloudDeadline) - SystemClock.elapsedRealtime()).coerceAtLeast(1), book)
             }, failed = { provider, error ->
                 val pause = if (Regex("API HTTP 402").containsMatchIn(error.message.orEmpty())) 30 * 60_000
-                    else if (Regex("API HTTP (401|403|429)").containsMatchIn(error.message.orEmpty())) 60_000 else 10_000
+                    else if (Regex("API HTTP 429").containsMatchIn(error.message.orEmpty()) || CloudErrors.accessDenied(error.message.orEmpty())) 60_000 else 10_000
                 roleCooldown[provider] = SystemClock.elapsedRealtime() + pause
                 Log.w("MultiVoice", "Role request failed provider=$provider error=${error.javaClass.simpleName}; trying next provider")
             }, resolved = { index, plan, provider ->
@@ -746,7 +755,7 @@ object LlmPreparation {
             LlmMode.LOCAL -> listOf("local")
             LlmMode.OLLAMA -> listOf("ollama", "local")
             LlmMode.GEMINI -> listOf("gemini", "local")
-            LlmMode.DEEPSEEK, LlmMode.APINEX, LlmMode.TOKENHARBOR, LlmMode.CUSTOM, LlmMode.AUTO -> c.cloudOrder() + "local"
+            LlmMode.DEEPSEEK, LlmMode.APINEX, LlmMode.TOKENHARBOR, LlmMode.CUSTOM, LlmMode.CHATGPT, LlmMode.AUTO -> c.cloudOrder() + "local"
         }
         for (provider in providers) {
             if (results.any { it != null } && results.any { it == null }) beforeRetry(results.toList())
@@ -779,6 +788,7 @@ object LlmPreparation {
             }
             try {
                 var accepted = 0
+                val ra2 = com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.active(ctx)
                 fun accept(requestIndex: Int, proposed: String) {
                     if (expectedEpoch != epoch || cancelled()) return
                     val index = requestIndices[requestIndex]
@@ -786,7 +796,7 @@ object LlmPreparation {
                     val source = requestTexts[requestIndex]
                     var rejection = "structure"
                     fun check(text: String, onReject: (String) -> Unit) = PreparedTextValidator.validate(source, text, c.punctuation, c.stress,
-                        numericInputs[index].ranges, c.restoreYo, requireStress=provider!="local" && c.stress, onReject)
+                        numericInputs[index].ranges, c.restoreYo, requireStress=provider!="local" && c.stress && !ra2, onReject)
                     // One rewritten word or misplaced mark must not send a whole, otherwise correct
                     // paragraph to the offline dictionary: repair only those words, then re-validate.
                     var validated = check(proposed) { rejection = it } ?: PreparedTextRepair.repair(source, proposed)?.let { fix ->
@@ -799,7 +809,7 @@ object LlmPreparation {
                         probeRaw?.put(source, validated)
                         // Gemma's own ё only where a dictionary has it on that vowel (or the word is one of the
                         // context pairs все/всё, узнает/узнаёт): it wrote «телёфон».
-                        if (provider == "local" && c.restoreYo) {
+                        if (provider == "local" && c.restoreYo && !ra2) {
                             com.brahmadeo.supertonic.tts.local.RussianStressVote.dictionaryReady(ctx) // loads RUAccent's dictionary
                             validated = StressCheck.confirmYo(source, validated) { e, yo ->
                                 val yoVowel = yo.substring(0, yo.indexOf('ё') + 1).count { it in "аеёиоуыэюя" }
@@ -820,9 +830,10 @@ object LlmPreparation {
                         val yoSilero = options.yoSilero(ctx)
                         val withNames = if (options.names(ctx)) com.brahmadeo.supertonic.tts.utils.RussianNames.restore(ctx, learned, true, true, explicit) else learned
                         // Gemma's path takes Silero's ё from its opinion below; without «Silero Stress» from the table.
-                        val named = if (yoSilero && (provider != "local" || !options.silero(ctx))) com.brahmadeo.supertonic.tts.utils.YoRestore.apply(withNames, ambiguousLocalYo, explicit) {
+                        val named = if (!ra2 && yoSilero && (provider != "local" || !options.silero(ctx))) com.brahmadeo.supertonic.tts.utils.YoRestore.apply(withNames, ambiguousLocalYo, explicit) {
                             com.brahmadeo.supertonic.tts.local.LocalRussianStress.yoForm(ctx, it) } else withNames
-                        val completed=if(provider=="local" && (c.stress || dictionaries || c.restoreYo || yoSilero)) {
+                        val decided = if (ra2) com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.finish(ctx, source, named, yoSilero || c.restoreYo, bookNames) else null
+                        val completed=decided ?: if(provider=="local" && (c.stress || dictionaries || c.restoreYo || yoSilero)) {
                             // Stress: RUAccent and Silero vote, Gemma judges their disagreements (as the cloud does).
                             // One Silero pass serves both the vote and the fill of words nobody marked.
                             val (voted,opinions)=if(dictionaries) stressVote(ctx,c,listOf(named),listOf(source),"local") { expectedEpoch != epoch || cancelled() } else listOf(named) to null
@@ -855,7 +866,7 @@ object LlmPreparation {
                     val outputs=LlmProviders.cloud(c,requestTexts,provider=="gemini",if (c.stress) ((if (com.brahmadeo.supertonic.tts.utils.StressOptions.names(ctx)) com.brahmadeo.supertonic.tts.utils.RussianNames.hint(ctx, requestTexts) else emptyList()) +
                         NameStress.hint(requestTexts)).distinctBy { it.replace("\u0301", "").lowercase() }.take(60) else emptyList(), provider = provider, slow = slowBatch)
                     if (expectedEpoch != epoch || cancelled()) break // No judge requests for a cancelled batch.
-                    val (checked, opinions) = if (c.stress && com.brahmadeo.supertonic.tts.utils.StressOptions.dictionaries(ctx)) stressVote(ctx,c,outputs,requestTexts,provider,bookNames) { expectedEpoch != epoch || cancelled() } else outputs to null
+                    val (checked, opinions) = if (c.stress && !ra2 && com.brahmadeo.supertonic.tts.utils.StressOptions.dictionaries(ctx)) stressVote(ctx,c,outputs,requestTexts,provider,bookNames) { expectedEpoch != epoch || cancelled() } else outputs to null
                     batchOpinions = opinions; batchRaw = outputs
                     try { checked.forEachIndexed { index,text -> accept(index,text) } } finally { batchOpinions = null; batchRaw = null }
                 }
@@ -880,7 +891,7 @@ object LlmPreparation {
                 if (!(provider == "local" && failure.orEmpty().startsWith("LLM локальная: превышен лимит")))
                     cooldown[provider] = SystemClock.elapsedRealtime() +
                         (if (Regex("API HTTP 402").containsMatchIn(failure.orEmpty())) 30 * 60_000
-                        else if (Regex("API HTTP (401|403|429)").containsMatchIn(failure.orEmpty())) 60_000 else 15_000)
+                        else if (Regex("API HTTP 429").containsMatchIn(failure.orEmpty()) || CloudErrors.accessDenied(failure.orEmpty())) 60_000 else 15_000)
                 Log.w("LlmPreparation", "Provider $provider failed: $failure; trying fallback")
             } catch (_: LinkageError) {
                 failure = "Локальная среда выполнения не поддерживается"

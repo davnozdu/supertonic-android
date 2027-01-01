@@ -75,6 +75,10 @@ object SmartMatcher {
             mutable.value = current
             if (newBook) com.brahmadeo.supertonic.tts.service.ReadingControls.refresh(ctx)
             save(ctx, current)
+            val bookText = SmartLibrary.plain(ctx, current.key)
+            val secIdx = bookText?.sectionOf(current.paragraph) ?: 0
+            val secTitle = bookText?.sections?.getOrNull(secIdx)?.title.orEmpty()
+            SleepJournal.record(ctx, current.key, current.paragraph, secIdx, secTitle, text, current.at)
         }
         // Reading is going on: the chapters already read may get their summaries now (rarely, see SmartPrefetch).
         if (current != null) SmartPrefetch.reading(ctx, current)

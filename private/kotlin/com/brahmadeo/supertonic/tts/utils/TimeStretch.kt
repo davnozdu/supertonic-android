@@ -20,8 +20,6 @@ object TimeStretch {
         AssetManager.KOKORO_MODEL to 2.5f,
         AssetManager.POCKET_MODEL to 2.5f,
         AssetManager.SILERO_MODEL to 2.5f,
-        AssetManager.SILERO_CIS_MODEL to 2.5f,
-        AssetManager.SILERO_VOICES_MODEL to 2.5f,
     )
     fun maxSpeed(context: Context, model: String): Float =
         context.getSharedPreferences("SupertonicPrefs", 0).getFloat(PREFIX + model, defaults[model] ?: 2.5f).coerceIn(1f, 2.5f)
@@ -63,6 +61,7 @@ object TimeStretch {
         val overlap = n - hopOut
         // Hann window: with 50 % overlap the shifted copies sum to 1.
         val win = FloatArray(n) { (0.5 - 0.5 * cos(2 * PI * it / n)).toFloat() }
+        NativeAudioDsp.stretch(x, rate, win, tol)?.let { return it }
         val out = FloatArray(outLen + n); val norm = FloatArray(outLen + n)
         fun get(i: Int) = if (i >= 0 && i < x.size) x[i] else 0f
         var prev = 0; var k = 0

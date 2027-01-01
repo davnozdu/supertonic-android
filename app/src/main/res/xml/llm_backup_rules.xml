@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="sharedpref" path="llm_settings.xml" />
+    <exclude domain="file" path="debug-logs/" />
+    <exclude domain="file" path="shtorm-pocket-v2/custom/" />
+    <exclude domain="file" path="cards/" />
 </full-backup-content>

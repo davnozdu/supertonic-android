@@ -16,6 +16,25 @@ class SentenceAlignTest {
         assertEquals("Отве́та не́ было…", a.cut("Ответа не было…")!!.text)
     }
 
+    @Test fun rewrittenNumberAtSentenceBoundaryIsSpokenOnce() {
+        val pairs = listOf(
+            Triple("Он занял место 12.", "Потом поезд уехал.", "Он занял место двенадцать. Потом поезд уехал."),
+            Triple("Он вошёл в зал.", "12 человек тихо сидели.", "Он вошёл в зал. Двенадцать человек тихо сидели."),
+            Triple("Он занял место 12.", "3 человека уже сидели.", "Он занял место двенадцать. Три человека уже сидели.")
+        )
+        for ((first, second, result) in pairs) {
+            val a = SentenceAlign.Aligned("$first $second", result)
+            val left = a.cut(first)!!
+            val right = a.cut(second)!!
+            assertEquals(result, "${left.text} ${right.text}")
+            assertEquals(true, left.end <= right.start)
+        }
+    }
+
+    @Test fun identicalOccurrencesInOneParagraphAreAmbiguous() {
+        assertNull(SentenceAlign.Aligned("Да. Да.", "Да. Да.").cut("Да."))
+    }
+
     @Test fun anotherParagraphIsNotFound() {
         assertNull(SentenceAlign.Aligned(original, prepared).cut("Совсем другое предложение здесь."))
     }

@@ -124,11 +124,11 @@ object WordFixer {
     fun apply(ctx: Context, text: String): String = try {
         val hyphens = on(ctx, HYPHENS); val digits = on(ctx, DIGITS); val typos = on(ctx, TYPOS)
         if (!(hyphens || digits || typos) || !CYR.containsMatchIn(text)) text
-        else if (!com.brahmadeo.supertonic.tts.llm.StressJudgeDictionary.ready(ctx)) text
+        else if (!com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.active(ctx) && !com.brahmadeo.supertonic.tts.llm.StressJudgeDictionary.ready(ctx)) text
         else {
             val fixes = ArrayList<Fix>()
             val out = fix(text, { w -> synchronized(wordMemo) {
-                wordMemo[w] ?: (com.brahmadeo.supertonic.tts.llm.StressJudgeDictionary.isWord(ctx, w)).also {
+                wordMemo[w] ?: (com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.known(ctx, w) ?: com.brahmadeo.supertonic.tts.llm.StressJudgeDictionary.isWord(ctx, w)).also {
                     if (wordMemo.size > 200_000) wordMemo.clear(); wordMemo[w] = it }
             } }, typos, keep(ctx), fixes, hyphens, digits)
             if (fixes.isNotEmpty()) DiagLog.i("WordFixer", "Исправлено слов: ${fixes.size} — " +

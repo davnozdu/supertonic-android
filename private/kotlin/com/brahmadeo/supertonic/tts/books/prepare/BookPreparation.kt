@@ -20,6 +20,7 @@ import com.brahmadeo.supertonic.tts.books.cloud.CloudLayerCache
 import com.brahmadeo.supertonic.tts.books.cloud.CloudLibrarySettings
 import com.brahmadeo.supertonic.tts.llm.LlmConfig
 import com.brahmadeo.supertonic.tts.llm.LlmMode
+import com.brahmadeo.supertonic.tts.llm.CloudErrors
 import com.brahmadeo.supertonic.tts.llm.LlmProviders
 import com.brahmadeo.supertonic.tts.llm.LlmSettings
 import com.brahmadeo.supertonic.tts.llm.cloudOrder
@@ -116,14 +117,14 @@ object BookPreparation {
                                        /** Вся цепочка облаков (основной → резерв): отказ одного не срывает подготовку. */
                                        internal val providers: List<String> = listOf(if (gemini) "gemini" else "ollama"),
                                        private val trace: CloudModelTrace? = null) {
-        val label: String get() = if (provider == "library") "Общая база Skaz" else if (provider == "tokenharbor") "TokenHarbor · ${config.tokenharborModel}" else if (provider == "apinex") "APInex · ${config.apinexModel}" else if (provider == "deepseek") "DeepSeek · ${config.deepseekModel}" else if (gemini) "Gemini · ${config.geminiModel}" else "Ollama · ${config.ollamaModel}"
+        val label: String get() = if (provider == "library") "Общая база Skaz" else if (provider == "chatgpt") "ChatGPT · ${config.chatgptModel.ifBlank { "выбирает Skaz" }}" else if (provider == "tokenharbor") "TokenHarbor · ${config.tokenharborModel}" else if (provider == "apinex") "APInex · ${config.apinexModel}" else if (provider == "deepseek") "DeepSeek · ${config.deepseekModel}" else if (gemini) "Gemini · ${config.geminiModel}" else "Ollama · ${config.ollamaModel}"
         fun withThinking(enabled: Boolean) = Source(config.withCloudThinking(enabled), gemini, provider, providers, trace)
         internal fun tracking(trace: CloudModelTrace) = Source(config, gemini, provider, providers, trace)
         internal fun answered(by: String? = provider) {
             trace?.record(by?.let { CloudContributionAccess.modelSource(config, it) })
         }
         internal fun translatedBy(model: CloudModelSource?) { trace?.record(model) }
-        val thinking get() = if (provider == "tokenharbor") config.tokenharborThinking else if (provider == "apinex") config.apinexThinking else if (provider == "deepseek") config.deepseekThinking else if (gemini) config.geminiThinking else config.ollamaThinking
+        val thinking get() = if (provider == "chatgpt") config.chatgptThinking else if (provider == "tokenharbor") config.tokenharborThinking else if (provider == "apinex") config.apinexThinking else if (provider == "deepseek") config.deepseekThinking else if (gemini) config.geminiThinking else config.ollamaThinking
         override fun toString() = label // Never render LlmConfig (it contains credentials).
     }
     private val mutable = MutableStateFlow(State())
@@ -144,14 +145,18 @@ object BookPreparation {
             (c.ollamaKey.isNotBlank() || !java.net.URL(c.ollamaEndpoint).host.equals("ollama.com", true))
         val gemini = c.geminiKey.isNotBlank() && c.geminiModel.isNotBlank()
         val available = mapOf("ollama" to ollama, "gemini" to gemini, "deepseek" to c.cloudReady("deepseek"), "apinex" to c.cloudReady("apinex"),
-            "tokenharbor" to c.cloudReady("tokenharbor"), "custom" to c.cloudReady("custom"))
+            "tokenharbor" to c.cloudReady("tokenharbor"), "custom" to c.cloudReady("custom"),
+            "chatgpt" to c.cloudReady("chatgpt"))
         // Gemma and «off» still prepare books with a cloud: the first one set up, in the AUTO order.
         val order = if (c.mode in listOf(LlmMode.OFF, LlmMode.LOCAL)) c.copy(mode = LlmMode.AUTO).cloudOrder() else c.cloudOrder()
         val chain = order.filter { available[it] == true }.ifEmpty { order }
-        if (CloudLibrarySettings.enabled(ctx) && !CloudContributionAccess.configured(c))
+        // Только общая база — когда облако не настроено вовсе. Gemini младше 4-й версии, APInex, TokenHarbor и свой сервер
+        // не дают права отправлять разметку в Skaz Cloud, но книгу ими подготовить можно (раньше при включённом обмене ключ Gemini
+        // молча не использовался: «Для подготовки нужен рабочий ключ платной облачной LLM»).
+        if (CloudLibrarySettings.enabled(ctx) && !CloudContributionAccess.configured(c) && available.values.none { it })
             return Source(c, false, "library", emptyList())
         val provider = chain.firstOrNull()
-        require(provider != null) { "Настройте облако в настройках LLM: Ollama, Gemini, DeepSeek, APInex, TokenHarbor или свой сервер" }
+        require(provider != null) { "Настройте облако в настройках LLM: Ollama, Gemini, DeepSeek, APInex, TokenHarbor, ChatGPT или свой сервер" }
         return Source(c.withCloudThinking(true), provider == "gemini", provider, chain)
     }
 
@@ -264,7 +269,9 @@ object BookPreparation {
                             runCatching { epub.inputStream().use {
                                 BookFiles.saveSource(ctx, pkg.contentSha256, sourceName(ctx, uri, epub), it, EpubBook.MAX_BYTES)
                             } }.onFailure { report(ctx, it) }
-                            val soundsNote = if (scenes && withSounds && !libraryOnly) {
+                            // Звуки — локальная работа телефона (банки, Freesound, генератор) и не требуют участия в обмене:
+                            // скачанные сцены озвучиваются так же (private/docs/skaz-cloud.md, п. 5).
+                            val soundsNote = if (scenes && withSounds) {
                                 mutable.value = mutable.value.copy(stage = "Фоновые звуки из готовой разметки")
                                 com.brahmadeo.supertonic.tts.ambience.AmbienceBook.sync(ctx, pkg.contentSha256, pkg.scenes)
                                 generateSounds(ctx, pkg, cancel, startedAt)
@@ -283,8 +290,10 @@ object BookPreparation {
                             return@run
                         }
                     }
-                    if (libraryOnly) {
-                        mutable.value = State(message = "Готовой разметки нет или общая база недоступна. Для подготовки и обмена нужен рабочий ключ платной облачной LLM.")
+                    // Без подтверждённого участника обмена книга всё равно готовится настроенным облаком, только не
+                    // отправляется: publish() сам проверяет участника и без него ничего не отправляет.
+                    if (libraryOnly && source.provider == "library") {
+                        mutable.value = State(message = "Готовой разметки нет или общая база недоступна. Для подготовки настройте облачную LLM; для обмена разметкой нужен платный Ollama Cloud, DeepSeek или Gemini версии 4 и новее.")
                         return@run
                     }
                     val traces = mutableMapOf<String, CloudModelTrace>()
@@ -345,6 +354,7 @@ object BookPreparation {
                             // чтобы не довести 4–6 ГБ телефон до OOM.
                             runCatching { com.brahmadeo.supertonic.tts.SupertonicTTS.releaseInactive() }
                             runCatching { com.brahmadeo.supertonic.tts.local.LocalRussianStress.unload() }
+                            runCatching { com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.unload() }
                             runCatching { LlmProviders.unload() }
                             val mem = android.app.ActivityManager.MemoryInfo()
                             (ctx.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.getMemoryInfo(mem)
@@ -859,8 +869,7 @@ object BookPreparation {
                 } catch (e: Exception) {
                     cancel.check()
                     val message = e.message.orEmpty()
-                    val denied = message.startsWith("API HTTP 401") || message.startsWith("API HTTP 403") ||
-                        message.startsWith("API HTTP 404") || message.contains("Введите ключ") || message.contains("Выберите модель")
+                    val denied = CloudErrors.accessDenied(message) || message.contains("Введите ключ") || message.contains("Выберите модель")
                     if (denied) { deadProviders += provider; if (first == null) first = e; break }
                     if (outage(e)) outageSeen = e
                     val temporary = e is java.io.IOException || message.startsWith("LLM превышен лимит запроса") ||
@@ -954,8 +963,7 @@ object BookPreparation {
                 } catch (e: Exception) {
                     cancel.check()
                     val message = e.message.orEmpty()
-                    val denied = message.startsWith("API HTTP 401") || message.startsWith("API HTTP 403") ||
-                        message.startsWith("API HTTP 404") || message.contains("Введите ключ") || message.contains("Выберите модель")
+                    val denied = CloudErrors.accessDenied(message) || message.contains("Введите ключ") || message.contains("Выберите модель")
                     if (denied) { deadProviders += provider; if (first == null) first = e; break }
                     if (outage(e)) outageSeen = e
                     val temporary = e is java.io.IOException || message.startsWith("LLM превышен лимит запроса") || message.startsWith("API HTTP 429") || Regex("^API HTTP 5\\d\\d").containsMatchIn(message)

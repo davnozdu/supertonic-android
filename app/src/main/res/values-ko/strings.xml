@@ -101,14 +101,4 @@
     <string name="notif_paused">일시 정지됨</string>
 
     <!-- Voices -->
-    <string name="voice_m1">Alex - 활기차고 경쾌한</string>
-    <string name="voice_m2">James - 깊고 차분한</string>
-    <string name="voice_m3">Robert - 세련되고 권위있는</string>
-    <string name="voice_m4">Sam - 부드럽고 친근한</string>
-    <string name="voice_m5">Daniel - 따뜻하고 편안한</string>
-    <string name="voice_f1">Sarah - 차분하고 침착한</string>
-    <string name="voice_f2">Lily - 밝고 명랑한</string>
-    <string name="voice_f3">Jessica - 전문적이고 명확한</string>
-    <string name="voice_f4">Olivia - 또렷하고 자신감 있는</string>
-    <string name="voice_f5">Emily - 상냥하고 온화한</string>
 </resources>

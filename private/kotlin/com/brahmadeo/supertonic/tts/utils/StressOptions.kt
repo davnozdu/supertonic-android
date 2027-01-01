@@ -10,6 +10,8 @@ object StressOptions {
     const val NAMES = "stress_names"
     const val ARBITER = "stress_arbiter"
     const val YO_SILERO = "yo_silero"
+    /** RUAccent 2.0: small | medium (по умолчанию) | large, "off" — прежняя схема (Silero, словарь RUAccent, арбитр). */
+    const val RUACCENT2 = "ruaccent2_model"
     val keys = setOf(SILERO, RUACCENT, NAMES, ARBITER, YO_SILERO)
     private const val MIGRATED = "stress_options_v1"
 
@@ -24,7 +26,7 @@ object StressOptions {
     /** ё from Silero's verified table (черный -> чёрный) and its accentor exceptions. */
     fun yoSilero(ctx: Context) = prefs(ctx).getBoolean(YO_SILERO, true)
     /** At least one dictionary marks stress. */
-    fun dictionaries(ctx: Context) = silero(ctx) || ruaccent(ctx)
+    fun dictionaries(ctx: Context) = com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.active(ctx) || silero(ctx) || ruaccent(ctx)
 
     /** Once: the default becomes Silero Stress alone, also for an installation that had the LLM and the vote on. */
     fun migrate(ctx: Context) {

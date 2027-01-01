@@ -27,13 +27,18 @@ class SileroEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
     private var mel: Module? = null
     private var head: Module? = null
     private var backbone: org.pytorch.executorch.Module? = null
+    /** Skaz C engine (opt-in «silero_c_engine», RU v5.6 only); PyTorch stays the fallback. */
+    private var native: NativeSilero? = null
+    private val nativeFile = NativeSilero.file(root)
+    private fun useNative() = focusArgs && prefs.getBoolean(NativeSilero.KEY, false) && nativeFile.length() > 0 && !nativeFailed
+    @Volatile private var nativeFailed = false
     private var lastUsed = android.os.SystemClock.elapsedRealtime()
     private val idle = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "SileroIdle").apply { isDaemon = true } }
     init {
         require(SileroDownload.supported())
         require(threads in 1..16)
         idle.scheduleWithFixedDelay({ synchronized(this) {
-            if (mel != null && android.os.SystemClock.elapsedRealtime() - lastUsed > 120000) unload()
+            if ((mel != null || native != null) && android.os.SystemClock.elapsedRealtime() - lastUsed > 120000) unload()
         } }, 15, 15, TimeUnit.SECONDS)
     }
     private fun load() {
@@ -80,7 +85,14 @@ class SileroEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
             require(voiceFile.canonicalFile.parentFile == root.canonicalFile)
             val speaker = JSONObject(voiceFile.readText()).getInt("speaker")
             require(speakers.keys().asSequence().any { speakers.getInt(it) == speaker })
-            load()
+            val cpath = useNative() && runCatching {
+                if (native == null) {
+                    if (mel != null) unload()
+                    native = NativeSilero(nativeFile, threads)
+                    Log.i("SileroTTS", "Silero C engine loaded threads=$threads")
+                }
+            }.onFailure { nativeFailed = true; Log.w("SileroTTS", "Silero C engine unavailable, using PyTorch: ${it.javaClass.simpleName}") }.isSuccess
+            if (!cpath) { if (native != null) unload(); load() }
             val seq = longArrayOf(symbolIds.getLong(metadata.getString("sos"))) +
                 prepared.map { symbolIds.getLong(it.toString()) }.toLongArray() +
                 longArrayOf(symbolIds.getLong(metadata.getString("eos")))
@@ -94,13 +106,29 @@ class SileroEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
             val commaMs = prefs.getInt("tera_comma_pause_ms",180).coerceIn(0,400)
             // «Пауза на каждой запятой» off (default): only commas between whole parts of the phrase get the fixed pause.
             val everyComma = prefs.getBoolean(SileroPauseFrames.EVERY_COMMA_KEY,false)
-            val durations = prepared.mapIndexedNotNull { index, c ->
+            val frames = prepared.mapIndexedNotNull { index, c ->
                 if (!pauses || (c==',' && !everyComma && !SileroPauseFrames.commaNeedsPause(prepared,index))) null
-                else SileroPauseFrames.forPunctuation(c,commaMs)?.let { (index+1).toLong() to IValue.from(it) }
+                else SileroPauseFrames.forPunctuation(c,commaMs)?.let { (index+1).toLong() to it }
             }.toMap().toMutableMap()
             // A synthetic terminal dot protects the last vowel without adding
             // a new sentence pause (the model's natural prefix is ten frames).
-            if (input.addedEndDot) durations[prepared.length.toLong()] = IValue.from(1L)
+            if (input.addedEndDot) frames[prepared.length.toLong()] = 1L
+            val nativePcm = if (cpath) runCatching {
+                native!!.synthesize(IntArray(seq.size) { seq[it].toInt() }, IntArray(types.size) { types[it].toInt() },
+                    speaker, speed.coerceIn(.5f, 2.5f), frames.entries.associate { it.key.toInt() to it.value.toInt() })
+            }.onFailure {
+                // One failure turns the C engine off until restart; this phrase is read by PyTorch.
+                nativeFailed = true; unload(); load()
+                Log.w("SileroTTS", "Silero C engine failed, using PyTorch: ${it.javaClass.simpleName}")
+            }.getOrNull() else null
+            if (SupertonicTTS.isCancelled()) return ByteArray(0)
+            val samples = nativePcm ?: pytorchSamples(seq, shape, speaker, rates, pitches, types, frames) ?: return ByteArray(0)
+            return finish(samples, source, prepared, input, pauses, listener, sid, gain, types, speaker, t, text)
+        } finally { lastUsed = android.os.SystemClock.elapsedRealtime() }
+    }
+    private fun pytorchSamples(seq: LongArray, shape: LongArray, speaker: Int, rates: FloatArray, pitches: FloatArray,
+        types: LongArray, frames: Map<Long, Long>): FloatArray? {
+            val durations = frames.mapValues { IValue.from(it.value) }
             val args = arrayListOf(
                 IValue.from(Tensor.fromBlob(seq, shape)),
                 IValue.from(Tensor.fromBlob(longArrayOf(speaker.toLong()), longArrayOf(1))),
@@ -117,17 +145,20 @@ class SileroEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
             }
             val melResult = mel!!.forward(*args.toTypedArray()).toTuple()
             val out = melResult[0].toTensor()
-            if(durations.isNotEmpty()) {
+            if(durations.isNotEmpty() && com.brahmadeo.supertonic.tts.utils.DiagLog.verbose) {
                 val actual=melResult[1].toTensor().dataAsFloatArray
                 Log.i("SileroTTS","Punctuation frames: " + durations.keys.joinToString { index ->
                     "$index=${actual.getOrNull(index.toInt())}"
                 })
             }
-            if (SupertonicTTS.isCancelled()) return ByteArray(0)
+            if (SupertonicTTS.isCancelled()) return null
             val hidden = backbone!!.forward(EValue.from(org.pytorch.executorch.Tensor.fromBlob(out.dataAsFloatArray, out.shape())))[0].toTensor()
-            if (SupertonicTTS.isCancelled()) return ByteArray(0)
-            val samples = head!!.forward(IValue.from(Tensor.fromBlob(hidden.dataAsFloatArray, hidden.shape())),
+            if (SupertonicTTS.isCancelled()) return null
+            return head!!.forward(IValue.from(Tensor.fromBlob(hidden.dataAsFloatArray, hidden.shape())),
                 IValue.from(48000L), IValue.from(0.0), IValue.from(true)).toTensor().dataAsFloatArray
+    }
+    private fun finish(samples: FloatArray, source: String, prepared: String, input: SileroText.ModelInput, pauses: Boolean,
+        listener: SupertonicTTS.ProgressListener?, sid: Long, gain: Float, types: LongArray, speaker: Int, t: Long, text: String): ByteArray {
             com.brahmadeo.supertonic.tts.utils.SpeechTail.inspect(samples, 48000).takeIf { it.abrupt }?.let {
                 Log.w("SileroTTS", "Abrupt phrase end trailingMs=${it.trailingMs} tailRatio=${"%.2f".format(it.tailRatio)} chars=${prepared.length} endCorrection=${prepared != source} source=${com.brahmadeo.supertonic.tts.llm.SpeechTextTrace.fingerprint(text)}")
             }
@@ -147,11 +178,11 @@ class SileroEngine(context: Context, val threads: Int = com.brahmadeo.supertonic
             }
             com.brahmadeo.supertonic.tts.utils.DiagLog.i("SileroTTS", "Synthesized chars=${prepared.length} accents=${prepared.count { it == '+' }} endCorrection=${prepared != source} speaker=$speaker types=${types.toSet()} ms=${android.os.SystemClock.elapsedRealtime()-t} audioMs=${samples.size*1000L/48000}")
             return if (SupertonicTTS.isCancelled()) ByteArray(0) else bytes
-        } finally { lastUsed = android.os.SystemClock.elapsedRealtime() }
     }
     private fun unload() {
         runCatching { mel?.destroy() }; runCatching { head?.destroy() }; runCatching { backbone?.destroy() }
-        mel = null; head = null; backbone = null
+        runCatching { native?.close() }
+        mel = null; head = null; backbone = null; native = null
         Log.i("SileroTTS", "Silero released from RAM")
     }
     @Synchronized override fun close() { closed = true; idle.shutdownNow(); unload() }

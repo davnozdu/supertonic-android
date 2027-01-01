@@ -47,15 +47,23 @@ object SpeechFilters {
     /** Mono PCM16. Every input sample comes out exactly once: [feed] holds back the last 5 ms, [finish] releases them. */
     class Stream(rate: Int, private val fade: Boolean, private val highPass: Boolean, private val gate: Boolean) {
         private val delay = IntArray(maxOf(1, rate / 200))   // 5 ms: fade-out length and the gate's look-ahead
-        private var held = 0
-        private var head = 0
-        private var emitted = 0L
+        // The JVM fallback and Rust share this state, so chunk size can vary during a stream.
+        private val cursor = LongArray(3)
+        private val signal = doubleArrayOf(0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+        private var held: Int
+            get() = cursor[0].toInt()
+            set(value) { cursor[0] = value.toLong() }
+        private var head: Int
+            get() = cursor[1].toInt()
+            set(value) { cursor[1] = value.toLong() }
+        private var emitted: Long
+            get() = cursor[2]
+            set(value) { cursor[2] = value }
+        private val flags = (if (fade) 1 else 0) or (if (highPass) 2 else 0) or (if (gate) 4 else 0)
+        private val coefficients: DoubleArray
         // Butterworth high-pass, 70 Hz (RBJ biquad, direct form I).
         private val b0: Double; private val b1: Double; private val b2: Double; private val a1: Double; private val a2: Double
-        private var x1 = 0.0; private var x2 = 0.0; private var y1 = 0.0; private var y2 = 0.0
         // Pause gate: peak envelope, -15 dB below -48 dBFS, opens in 2 ms (with the look-ahead), closes in 80 ms.
-        private var envelope = 0.0
-        private var gain = 1.0
         private val envelopeRelease = exp(-1.0 / (rate * .08))
         private val gainOpen = exp(-1.0 / (rate * .002))
         private val gainClose = exp(-1.0 / (rate * .08))
@@ -65,48 +73,75 @@ object SpeechFilters {
             val a0 = 1 + alpha
             b0 = (1 + cos(w)) / 2 / a0; b1 = -(1 + cos(w)) / a0; b2 = b0
             a1 = -2 * cos(w) / a0; a2 = (1 - alpha) / a0
+            coefficients = doubleArrayOf(b0, b1, b2, a1, a2, envelopeRelease, gainOpen, gainClose)
         }
 
         fun feed(bytes: ByteArray): ByteArray {
             require(bytes.size % 2 == 0)
-            val out = java.io.ByteArrayOutputStream(bytes.size)
+            if (bytes.size >= 512) {
+                NativeAudioDsp.clean(bytes, delay, cursor, signal, coefficients, flags, finish = false)?.let { return it }
+            }
+            val queued = (delay.size - held).coerceAtMost(bytes.size / 2)
+            val out = ByteArray(bytes.size - queued * 2)
+            var position = 0
             for (i in 0 until bytes.size / 2) {
                 var x = ((bytes[i * 2].toInt() and 255) or (bytes[i * 2 + 1].toInt() shl 8)).toShort().toDouble()
                 if (highPass) {
-                    val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
-                    x2 = x1; x1 = x; y2 = y1; y1 = y; x = y
+                    val y = b0 * x + b1 * signal[0] + b2 * signal[1] - a1 * signal[2] - a2 * signal[3]
+                    signal[1] = signal[0]
+                    signal[0] = x
+                    signal[3] = signal[2]
+                    signal[2] = y
+                    x = y
                 }
-                if (gate) { val a = abs(x); envelope = if (a > envelope) a else a + (envelope - a) * envelopeRelease }
+                if (gate) {
+                    val a = abs(x)
+                    val envelope = signal[4]
+                    signal[4] = if (a > envelope) a else a + (envelope - a) * envelopeRelease
+                }
                 val sample = x.toInt().coerceIn(-32768, 32767)
-                if (held < delay.size) { delay[(head + held) % delay.size] = sample; held++; continue }
-                write(out, delay[head], 1.0)
-                delay[head] = sample; head = (head + 1) % delay.size
+                if (held < delay.size) {
+                    delay[(head + held) % delay.size] = sample
+                    held++
+                    continue
+                }
+                write(out, position, delay[head], 1.0)
+                position += 2
+                delay[head] = sample
+                head++
+                if (head == delay.size) head = 0
             }
-            return out.toByteArray()
+            return out
         }
 
         fun finish(): ByteArray {
-            val out = java.io.ByteArrayOutputStream(held * 2)
+            if (held > 0) {
+                NativeAudioDsp.clean(ByteArray(0), delay, cursor, signal, coefficients, flags, finish = true)?.let { return it }
+            }
+            val out = ByteArray(held * 2)
             val n = held
             for (i in 0 until n) {
-                write(out, delay[head], if (fade) (n - i).toDouble() / (n + 1) else 1.0)
+                write(out, i * 2, delay[head], if (fade) (n - i).toDouble() / (n + 1) else 1.0)
                 head = (head + 1) % delay.size
             }
             held = 0
-            return out.toByteArray()
+            return out
         }
 
-        private fun write(out: java.io.ByteArrayOutputStream, sample: Int, tail: Double) {
+        private fun write(out: ByteArray, offset: Int, sample: Int, tail: Double) {
             var g = tail
             if (fade && emitted < delay.size) g *= (emitted + 1).toDouble() / (delay.size + 1)
             if (gate) {
-                val target = if (envelope >= GATE_THRESHOLD) 1.0 else GATE_FLOOR
-                gain = target + (gain - target) * if (target > gain) gainOpen else gainClose
-                g *= gain
+                val target = if (signal[4] >= GATE_THRESHOLD) 1.0 else GATE_FLOOR
+                val gain = signal[5]
+                val next = target + (gain - target) * if (target > gain) gainOpen else gainClose
+                signal[5] = next
+                g *= next
             }
             emitted++
             val v = Math.round(sample * g).toInt().coerceIn(-32768, 32767)
-            out.write(v and 255); out.write((v shr 8) and 255)
+            out[offset] = v.toByte()
+            out[offset + 1] = (v shr 8).toByte()
         }
         private companion object {
             const val GATE_THRESHOLD = 32768 * .004   // -48 dBFS

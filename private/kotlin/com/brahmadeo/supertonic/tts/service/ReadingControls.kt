@@ -31,6 +31,7 @@ object ReadingControls {
     fun internalStarted() { externalReading = false; paused = false }
     fun play(ctx: Context) { main.post {
         SleepTimer.manualResume()
+        SleepTimer.noteUserInteraction(ctx)
         paused = false
         if (externalReading) {
             val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -43,11 +44,12 @@ object ReadingControls {
         if (externalReading) android.widget.Toast.makeText(ctx, "Переходы по абзацам доступны для статей внутри Skaz.", android.widget.Toast.LENGTH_SHORT).show()
         else listeners.values.toList().forEach { runCatching { it.paragraph(direction) } }
     } }
-    fun pause(ctx: Context) = command(ctx, false)
-    fun stop(ctx: Context) = command(ctx, true)
-    private fun command(ctx: Context, stop: Boolean) {
+    fun pause(ctx: Context, keepCocoon: Boolean = false) = command(ctx, false, keepCocoon)
+    fun stop(ctx: Context) = command(ctx, true, false)
+    private fun command(ctx: Context, stop: Boolean, keepCocoon: Boolean = false) {
         val action = Runnable {
         SleepTimer.block()
+        SleepTimer.noteReadingStopped()
         paused = !stop
         if (stop) { com.brahmadeo.supertonic.tts.article.ArticleSession.cancel(); com.brahmadeo.supertonic.tts.utils.QueueManager.clear() }
         // Stop the requesting reader before flushing its queued Android audio.
@@ -60,7 +62,8 @@ object ReadingControls {
             }
         }
         listeners.values.toList().forEach { callbacks -> runCatching { if (stop) callbacks.stop() else callbacks.pause() } }
-        com.brahmadeo.supertonic.tts.music.BackgroundMusic.stopTts()
+        // keepCocoon: the sleep timer has already started the dissolving background.
+        if (!keepCocoon || stop) com.brahmadeo.supertonic.tts.music.BackgroundMusic.stopTts()
         show(ctx)
         }
         if (Looper.myLooper() == Looper.getMainLooper()) action.run() else main.post(action)
@@ -76,12 +79,18 @@ object ReadingControls {
     }
     /** Books were added or a book was recognised: the notification shows «Умная книга». */
     fun refresh(ctx: Context) { main.post { show(ctx) } }
+    const val NOTIFICATION = 5411
     fun show(ctx: Context) {
+        val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { manager.notify(NOTIFICATION, notification(ctx)) }
+    }
+    /** The panel's notification; ReadingGuardService stands on the same one while a reader reads. */
+    fun notification(ctx: Context): android.app.Notification {
         val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ReadingNotificationChannels.create(manager, ReadingNotificationChannels.PANEL, "quick_read", "Быстрое чтение")
         fun command(action: String, id: Int) = PendingIntent.getBroadcast(ctx, id,
             Intent(ctx, ReadingControlReceiver::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        runCatching { manager.notify(5411, NotificationCompat.Builder(ctx, ReadingNotificationChannels.PANEL)
+        return NotificationCompat.Builder(ctx, ReadingNotificationChannels.PANEL)
             .setSmallIcon(R.mipmap.ic_launcher).setContentTitle("Skaz · быстрое чтение")
             .setContentText(if (smartBook(ctx)) "Нажмите: умная книга · текст или ссылка · таймер сна" else "Текст или ссылка · управление чтением · таймер сна")
             .setContentIntent(panel(ctx)).setOnlyAlertOnce(true)
@@ -96,7 +105,7 @@ object ReadingControls {
             // After a pause the same slot resumes: Moon+ gets a media Play key, Skaz's own reading resumes.
             .apply { if (paused) addAction(android.R.drawable.ic_media_play, "Продолжить", command("play", 5415))
                 else addAction(android.R.drawable.ic_media_pause, "Пауза", command("pause", 5413)) }
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Стоп", command("stop", 5414)).build()) }
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Стоп", command("stop", 5414)).build()
     }
 }
 class ReadingControlReceiver : BroadcastReceiver() {

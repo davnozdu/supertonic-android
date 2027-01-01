@@ -33,14 +33,14 @@ import kotlinx.coroutines.withContext
 
 /** Shtorm: the user's own voice from a speech recording (cleaned, a piece chosen and heard before saving), and removing it. */
 @Composable
-fun PocketVoiceImport(onChanged: () -> Unit) {
+fun PocketVoiceImport(enabled: Boolean, active: String?, listen: (String) -> Unit, use: (String) -> Unit, beforeDelete: () -> Unit, onChanged: () -> Unit,
+                      incoming: android.net.Uri? = null, onTaken: () -> Unit = {}, onAdded: (String) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var custom by remember { mutableStateOf(PocketCustomVoices.installed(context)) }
     var busy by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf<PocketCustomVoices.Draft?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    fun take(uri: android.net.Uri) {
         busy = true
         scope.launch {
             try {
@@ -50,21 +50,31 @@ fun PocketVoiceImport(onChanged: () -> Unit) {
             } finally { busy = false }
         }
     }
+    /** The recording on the screen came from another app. */
+    var sent by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) { sent = false; take(uri) } }
+    LaunchedEffect(incoming, enabled) { if (incoming != null && enabled && !busy) { sent = true; onTaken(); take(incoming) } }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedButton(enabled = !busy, onClick = { picker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (busy) "Обработка записи…" else "Свой голос из записи")
+        OutlinedButton(enabled = enabled && !busy, onClick = { picker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (busy) "Обработка записи…" else "Загрузить запись голоса")
         }
         Text(
             "Запись речи (wav, mp3, m4a, ogg…): 6–10 секунд одного голоса без музыки, в тихой комнате, обычным диктофоном; " +
                 "читайте ровно, как книгу — Shtorm переносит тембр, темп и манеру записи. Программа сама убирает гул и долгие " +
-                "заминки, выравнивает громкость и берёт самый чистый кусок. Голос появится в списке как «Свой · …», его можно дать персонажу.",
+                "заминки, выравнивает громкость и берёт самый чистый кусок. Голос появится в списке голосов как «Свой · …», его можно дать и персонажу книги.",
             style = MaterialTheme.typography.bodySmall
         )
         custom.forEach { name ->
+            val ref = BookVoiceRef(AssetManager.POCKET_MODEL, name).key
+            Text(TeraCustomVoices.label(name), style = MaterialTheme.typography.titleSmall)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(TeraCustomVoices.label(name), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = { listen(ref) }) { Text(if (active == ref) "Остановить" else "Проба") }
+                TextButton(onClick = { use(name) }) { Text("Читать этим голосом") }
                 TextButton(onClick = {
+                    beforeDelete()
                     PocketCustomVoices.delete(context, name)
+                    val prefs = context.getSharedPreferences("SupertonicPrefs", android.content.Context.MODE_PRIVATE)
+                    if (prefs.getString("selected_voice", null) == "$name.json") prefs.edit().putString("selected_voice", "alba.json").apply()
                     VoiceGenderSettings.save(context, BookVoiceRef(AssetManager.POCKET_MODEL, name).key, null)
                     SpeechPreparationCache.clear()
                     custom = PocketCustomVoices.installed(context)
@@ -78,6 +88,7 @@ fun PocketVoiceImport(onChanged: () -> Unit) {
             draft = null
             custom = PocketCustomVoices.installed(context)
             onChanged()
+            if (sent) onAdded(name)
             Toast.makeText(context, "Голос добавлен: ${TeraCustomVoices.label(name)}", Toast.LENGTH_LONG).show()
         })
     }
@@ -98,7 +109,7 @@ private fun PocketVoiceDialog(draft: PocketCustomVoices.Draft, onDismiss: () -> 
     LaunchedEffect(part) { stop() }
     AlertDialog(
         onDismissRequest = { stop(); onDismiss() },
-        title = { Text("Свой голос Shtorm") },
+        title = { Text("Образец голоса") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 DropdownSelector(label = "Кусок записи", options = parts.values.toList(), selectedOption = parts.getValue(part),
@@ -122,7 +133,7 @@ private fun PocketVoiceDialog(draft: PocketCustomVoices.Draft, onDismiss: () -> 
                 }
                 DropdownSelector(label = "Пол голоса (для ролей и персонажей)", options = genders.values.toList(), selectedOption = genders.getValue(gender),
                     onOptionSelected = { c -> gender = genders.entries.first { it.value == c }.key })
-                Text("Как голос читает текст, проверьте после сохранения: выберите его в списке голосов и прочитайте фразу.", style = MaterialTheme.typography.bodySmall)
+                Text("Здесь слышен сам образец. Как модель читает этим голосом, покажет кнопка «Проба» после сохранения.", style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {

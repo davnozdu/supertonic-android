@@ -103,7 +103,7 @@ class SmartBookActivity : ComponentActivity() {
                     // «Голосовой ввод»: the microphone in «Спросить о книге»; the recognition model only on request.
                     if (questions) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Голосовой ввод")
-                        Text("Значок микрофона в поле «Спросить о книге». Речь распознаётся на телефоне моделью GigaAM-v3 " +
+                        Text("Значок микрофона в поле «Спросить о книге». Речь распознаётся на телефоне моделью GigaAM v4 " +
                             "(Сбер, лицензия MIT), без отправки звука в интернет; модель ≈${asr.SIZE_MB} МБ скачивается один раз. " +
                             "Микрофон включается только по нажатию.", style = MaterialTheme.typography.bodySmall)
                         val p = asrProgress

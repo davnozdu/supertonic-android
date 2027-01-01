@@ -16,7 +16,10 @@ internal object StressProbe {
             engine: String? = null, localThinking: Boolean? = null, sources: String? = null) {
         val prefs = ctx.getSharedPreferences("SupertonicPrefs", 0)
         val saved = com.brahmadeo.supertonic.tts.utils.StressOptions.keys.associateWith { if (prefs.contains(it)) prefs.getBoolean(it, false) else null }
-        val chosen = sources?.split(',')?.map { it.trim() }?.toSet()
+        val chosen = sources?.split(',')?.map { it.trim() }?.filter { !it.startsWith("ra2=") }?.toSet()?.takeIf { it.isNotEmpty() }
+        val ra2 = sources?.split(',')?.map { it.trim() }?.firstOrNull { it.startsWith("ra2=") }?.substringAfter('=')
+        // «ra2=small|medium|large|off» — модель RUAccent 2 на этот прогон (без остальных источников настройки остаются).
+        com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.override = ra2
         if (chosen != null) {
             val o = com.brahmadeo.supertonic.tts.utils.StressOptions
             prefs.edit().putBoolean(o.SILERO, "silero" in chosen).putBoolean(o.RUACCENT, "ruaccent" in chosen)
@@ -33,6 +36,7 @@ internal object StressProbe {
         try { runProbe(ctx, provider) } finally {
             LlmProviders.verifyThinkingOverride = null; LlmProviders.verifierOverride = null
             LlmPreparation.probeRaw = null; thinkingOverride = null
+            com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.override = null
             if (chosen != null) {
                 sourcesOverride = null
                 prefs.edit().apply { saved.forEach { (k, v) -> if (v == null) remove(k) else putBoolean(k, v) } }.commit()
@@ -59,6 +63,7 @@ internal object StressProbe {
 
     /** The offline chain alone (RUAccent + Silero vote), as the dictionary fallback marks a paragraph. */
     private fun offline(ctx: Context, paragraphs: List<String>) {
+        val started = System.currentTimeMillis()
         val out = JSONArray()
         StressCheck.takeDecisions()
         val decisions = JSONArray()
@@ -71,7 +76,7 @@ internal object StressProbe {
         StressCheck.takeDecisions().forEach { decisions.put(it) }
         File(ctx.cacheDir, "stress-probe-out.json").writeText(out.toString(1))
         File(ctx.cacheDir, "stress-probe-decisions.json").writeText(decisions.toString(1))
-        Log.i("SpeechCheck", "STRESS PROBE DONE paragraphs=${paragraphs.size} mode=OFFLINE dictionary=${com.brahmadeo.supertonic.tts.local.RussianStressVote.dictionaryReady(ctx)}")
+        Log.i("SpeechCheck", "STRESS PROBE DONE paragraphs=${paragraphs.size} mode=OFFLINE ra2=${com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.let { r -> if (r.active(ctx)) r.choice(ctx)?.id else "-" }} ms=${System.currentTimeMillis() - started} dictionary=${com.brahmadeo.supertonic.tts.local.RussianStressVote.dictionaryReady(ctx)}")
     }
 
     private fun prepare(ctx: Context, provider: String?, paragraphs: List<String>) {
@@ -104,6 +109,6 @@ internal object StressProbe {
         flush()
         File(ctx.cacheDir, "stress-probe-out.json").writeText(out.toString(1))
         File(ctx.cacheDir, "stress-probe-decisions.json").writeText(decisions.toString(1))
-        Log.i("SpeechCheck", "STRESS PROBE DONE paragraphs=${paragraphs.size} mode=${config.mode} sources=${sourcesOverride ?: "saved"} names=${NameStress.hint(paragraphs).size}")
+        Log.i("SpeechCheck", "STRESS PROBE DONE paragraphs=${paragraphs.size} mode=${config.mode} sources=${sourcesOverride ?: "saved"} ra2=${com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.let { r -> if (r.active(ctx)) r.choice(ctx)?.id else "-" }} names=${NameStress.hint(paragraphs).size}")
     }
 }

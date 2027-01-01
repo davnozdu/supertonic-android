@@ -111,6 +111,22 @@ object BookVoices {
     /** [voice] null returns the narrator / «прочие» to the automatic choice. */
     fun chooseRole(ctx: Context, book: Long, role: VoiceRole, voice: String?) = save(ctx, if (configured(ctx, book)) mixKey(ctx, book, "@" + role.name.lowercase()) else roleKey(ctx, book, role), voice)
 
+    /** «Рая» gives the book a narrator: [voice] of the model chosen now, kept like a choice by hand on the books
+     * screen. False when the book cannot be read with it (then the reader takes the voice alone, without roles). */
+    fun narrate(ctx: Context, book: Long, voice: String): Boolean {
+        val recorded = AssetManager.ownRecording(ctx, voice) != null
+        val model = if (recorded) AssetManager.POCKET_MODEL else AssetManager.getModelType(ctx)
+        val ref = BookVoiceRef.parse(BookVoiceRef(model, voice).key) ?: return false
+        val own = configured(ctx, book)
+        // A recording lives in Shtorm: with another model chosen only a book with its own set of models can mix it in.
+        if (recorded && !own || !recorded && voice !in AssetManager.russianVoices(ctx) || !BookVoiceCatalog.ready(ctx, model)) return false
+        if (own && model !in models(ctx, book)) setModels(ctx, book, models(ctx, book).filter { BookVoiceCatalog.ready(ctx, it) } + model)
+        val value = if (own) ref.key else voice
+        // The same narrator again: nothing is written and the prepared sound stays.
+        if (ownRole(ctx, book, VoiceRole.AUTHOR) != value) chooseRole(ctx, book, VoiceRole.AUTHOR, value)
+        return ownRole(ctx, book, VoiceRole.AUTHOR) == value
+    }
+
     private fun save(ctx: Context, key: String, voice: String?) {
         prefs(ctx).edit().apply { if (voice == null && "/mix/" !in key) remove(key) else putString(key, voice ?: "") }.apply()
         clear()

@@ -92,6 +92,12 @@ class SpeechDiagnosticsActivity : ComponentActivity() {
                     } finally { running.set(false); runOnUiThread { finish() } }
                     return@withContext
                 }
+                if (intent.getBooleanExtra("cloudProbe", false)) {
+                    try { com.brahmadeo.supertonic.tts.llm.CloudProbe.run(this@SpeechDiagnosticsActivity) }
+                    catch (e: Exception) { Log.e("CloudProbe", "FAILED ${e.javaClass.simpleName}: ${e.message}") }
+                    finally { running.set(false); runOnUiThread { finish() } }
+                    return@withContext
+                }
                 if (intent.getBooleanExtra("voiceBundleProbe", false)) {
                     try { Log.i("VoiceBundleProbe", "RESULT ${com.brahmadeo.supertonic.tts.books.BookVoiceBundleProbe.run(this@SpeechDiagnosticsActivity)}") }
                     catch (e: Exception) { Log.e("VoiceBundleProbe", "FAILED ${e.javaClass.simpleName}: ${e.message}") }
@@ -223,10 +229,10 @@ class SpeechDiagnosticsActivity : ComponentActivity() {
                         llmPrefs.edit().putString("mode","OFF").commit()
                         com.brahmadeo.supertonic.tts.llm.LlmPreparation.settingsChanged()
                     }
-                    require(model in setOf(AssetManager.SILERO_MODEL, AssetManager.SILERO_CIS_MODEL, AssetManager.SILERO_VOICES_MODEL, AssetManager.TERA_MODEL, AssetManager.POCKET_MODEL, AssetManager.KOKORO_MODEL,"standard","android_optimized_int8","android_optimized_fp16","android_optimized_fp32"))
+                    require(model in setOf(AssetManager.SILERO_MODEL, AssetManager.TERA_MODEL, AssetManager.POCKET_MODEL, AssetManager.KOKORO_MODEL))
                     AssetManager.setModelType(this@SpeechDiagnosticsActivity, model)
                     prefs.edit().putString("selected_lang", "ru")
-                        .putString("selected_voice", when(model) { AssetManager.KOKORO_MODEL -> "sveta.json"; AssetManager.POCKET_MODEL -> "alba.json"; AssetManager.SILERO_CIS_MODEL -> "ru_alexandr.json"; AssetManager.SILERO_MODEL,AssetManager.SILERO_VOICES_MODEL -> "kseniya.json"; AssetManager.TERA_MODEL -> "ru_f1.json"; else -> "F3.json" }).apply()
+                        .putString("selected_voice", when(model) { AssetManager.KOKORO_MODEL -> "sveta.json"; AssetManager.POCKET_MODEL -> "alba.json"; AssetManager.SILERO_MODEL -> "kseniya.json"; AssetManager.TERA_MODEL -> "ru_f1.json"; else -> "F3.json" }).apply()
                     SupertonicTTS.release()
                     if (intent.getBooleanExtra("teacherProbe", false)) {
                         check(model == AssetManager.TERA_MODEL)
@@ -285,7 +291,10 @@ class SpeechDiagnosticsActivity : ComponentActivity() {
                                     val elapsed = android.os.SystemClock.elapsedRealtime()-wall
                                     val elapsedCpu = android.os.Process.getElapsedCpuTime()-cpu
                                     val memory = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
-                                    Log.i("SpeechCheck","THREAD BENCH model=$model threads=$threads pass=$pass wallMs=$elapsed cpuMs=$elapsedCpu audioMs=${pcm.size*1000L/(SupertonicTTS.getAudioSampleRate()*2)} pssKb=${memory.totalPss}")
+                                    val line = "THREAD BENCH model=$model threads=$threads pass=$pass wallMs=$elapsed cpuMs=$elapsedCpu audioMs=${pcm.size*1000L/(SupertonicTTS.getAudioSampleRate()*2)} pssKb=${memory.totalPss} shtormC=${prefs.getBoolean("shtorm_c_engine",false)} sileroC=${prefs.getBoolean("silero_c_engine",false)}"
+                                    Log.i("SpeechCheck",line)
+                                    // OnePlus drops app logs after a few probes: keep the numbers in a file as well.
+                                    java.io.File(cacheDir,"threads-probe.txt").appendText(line+"\n")
                                 }
                             }
                             Log.i("SpeechCheck","THREAD PROBE PASSED model=$model; settings reached inference workers")
@@ -326,6 +335,45 @@ class SpeechDiagnosticsActivity : ComponentActivity() {
                             }
                         }
                         Log.i("SpeechCheck","KOKORO BENCH PASSED; cold and warm CPU/memory samples recorded")
+                        return@withContext
+                    }
+                    if (intent.getBooleanExtra("teraWrapperProbe", false)) {
+                        check(model == AssetManager.TERA_MODEL)
+                        val context = this@SpeechDiagnosticsActivity
+                        val root = File(filesDir, "${AssetManager.MODEL_VERSION}/tera")
+                        val style = AssetManager.voiceFile(context, "ru_f1.json").path
+                        val sampler = com.brahmadeo.supertonic.tts.tera.TeraQuality.selected(context)
+                        val threads = intent.getIntExtra("probeThreads", 2).coerceIn(1, 16)
+                        val samples = listOf(
+                            "Ти́хий ве́чер. За окно́м шелестя́т дере́вья.",
+                            "Кня́зь положи́л письмó на сто́л, подождáл немно́го и ти́хо сказáл: «Теперь пора́».",
+                        )
+                        val references = HashMap<Pair<Int, Float>, ByteArray>()
+                        SupertonicTTS.setCancelled(false)
+                        for ((round, direct) in listOf(false, true, true, false).withIndex()) {
+                            val cold = android.os.SystemClock.elapsedRealtime()
+                            com.brahmadeo.supertonic.tts.tera.TeraEngine(root, context, sampler, threads = threads,
+                                directBuffers = direct, allowNpu = false).use { engine ->
+                                Log.i("SpeechCheck", "TERA WRAPPER LOAD round=$round direct=$direct ms=${android.os.SystemClock.elapsedRealtime() - cold}")
+                                for ((index, sample) in samples.withIndex()) for (speed in listOf(1.1f, 1.8f)) {
+                                    repeat(3) { pass ->
+                                        val wall = android.os.SystemClock.elapsedRealtime()
+                                        val cpu = android.os.Process.getElapsedCpuTime()
+                                        val pcm = engine.synthesize(sample, "ru", style, speed, 2.5f, null, 0, true)
+                                        val elapsed = android.os.SystemClock.elapsedRealtime() - wall
+                                        val consumed = android.os.Process.getElapsedCpuTime() - cpu
+                                        check(pcm.isNotEmpty())
+                                        val previous = references.putIfAbsent(index to speed, pcm)
+                                        check(previous == null || previous.contentEquals(pcm)) {
+                                            "Tera wrapper changed PCM round=$round case=$index speed=$speed"
+                                        }
+                                        val memory = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
+                                        Log.i("SpeechCheck", "TERA WRAPPER round=$round direct=$direct case=$index speed=$speed pass=$pass wallMs=$elapsed cpuMs=$consumed bytes=${pcm.size} pssKb=${memory.totalPss}")
+                                    }
+                                }
+                            }
+                        }
+                        Log.i("SpeechCheck", "TERA WRAPPER PASSED: both CPU paths produced identical PCM")
                         return@withContext
                     }
                     if(intent.getBooleanExtra("resourceProbe",false)) {
@@ -582,7 +630,7 @@ class SpeechDiagnosticsActivity : ComponentActivity() {
                             check(String(header, 0, 4, Charsets.US_ASCII) == "RIFF")
                             val wave = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
                             val rate = wave.getInt(24); val channels = wave.getShort(22).toInt()
-                            check(rate == when(model) { AssetManager.KOKORO_MODEL,AssetManager.POCKET_MODEL -> 24000; AssetManager.SILERO_MODEL,AssetManager.SILERO_CIS_MODEL,AssetManager.SILERO_VOICES_MODEL -> 48000; else -> 44100 })
+                            check(rate == when(model) { AssetManager.KOKORO_MODEL,AssetManager.POCKET_MODEL -> 24000; AssetManager.SILERO_MODEL -> 48000; else -> 44100 })
                             check(channels == 1 && output.length() > 44)
                             Log.i("SpeechCheck", "PASS model=$model case=$index rate=$rate channels=$channels bytes=${output.length()} ms=${android.os.SystemClock.elapsedRealtime()-started}")
                         } finally { if (!intent.getBooleanExtra("retainAudio",false)) output.delete() }

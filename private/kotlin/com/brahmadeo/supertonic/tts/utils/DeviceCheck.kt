@@ -126,6 +126,8 @@ object DeviceCheck {
         if (current.isEmpty()) current += "Текущие настройки подходят этому телефону."
 
         val tips = ArrayList<String>()
+        if (!com.brahmadeo.supertonic.tts.service.ReadingGuard.unrestricted(context, context.packageName))
+            tips += "Система может замедлять или закрывать Skaz в фоне: «Сторонние читалки» → «Чтение в фоне» → «Снять ограничения со Skaz»."
         if (avail < 3) tips += "Сейчас свободно всего ${"%.1f".format(avail)} ГБ: закройте фоновые приложения перед подготовкой книги — иначе генерация уйдёт на процессор."
         if (storage < 3) tips += "На диске свободно ${"%.1f".format(storage)} ГБ: модели и звуки книг занимают 1–4 ГБ."
         if (hasNpu) tips += "Для генерации звуков включите «Освобождать память для быстрой генерации» (нужен Shizuku или root) — Skaz сама закроет фоновые приложения, когда NPU не хватает памяти."

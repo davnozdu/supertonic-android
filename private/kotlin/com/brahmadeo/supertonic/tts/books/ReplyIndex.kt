@@ -9,52 +9,72 @@ import com.brahmadeo.supertonic.tts.llm.VoiceRoleText
  * by word: a word is found by its letters and the [WINDOW] − 1 words before it (across paragraphs, in reading order).
  * Punctuation never matters; a word whose key two places share with different voices is left out (its neighbours
  * decide). Stored compactly: sorted 8-byte keys + 2-byte voice numbers, base64 ("codes" lists the voices). */
-class ReplyIndex private constructor(private val keys: LongArray, private val values: ShortArray, private val codes: List<Voice>) {
+class ReplyIndex private constructor(private val keys: BookIndexKeys, private val values: ShortArray, private val codes: List<Voice>) {
     data class Voice(val role: VoiceRole, val speaker: String?)
 
     val size get() = keys.size
 
-    private fun voiceOf(key: Long): Voice? {
-        val i = keys.binarySearch(key)
-        return if (i >= 0) codes.getOrNull(values[i].toInt()) else null
+    private val canonicalCodes = run {
+        val firstCode = HashMap<Voice, Int>()
+        IntArray(codes.size) { i -> firstCode.getOrPut(codes[i]) { i } }
     }
+
+    private fun codeAt(index: Int): Int = if (index >= 0) canonicalCodes[values[index].toInt()] else -1
 
     /** Voice parts of [text] (they join back to [text] exactly) after the words [before] (the reader's previous text,
      * at most [WINDOW] − 1 kept), or null when no word of it is in the index. */
     fun resolve(text: String, before: List<String>, voice: (VoiceRole, String?) -> String?): List<VoiceRoleText>? {
+        if (keys.isEmpty()) return null
         val units = unit.findAll(text).toList()
-        val words = units.indices.filter { letters(units[it].value).isNotEmpty() }
+        val normalized = units.map { letters(it.value) }
+        val words = normalized.indices.filter { normalized[it].isNotEmpty() }
         if (words.isEmpty()) return null
-        val window = ArrayDeque(before.takeLast(WINDOW - 1))
-        val start = words.take(WINDOW).map { letters(units[it].value) }
-        val found = words.mapIndexed { i, u ->
-            window.addLast(letters(units[u].value)); while (window.size > WINDOW) window.removeFirst()
-            // Короткое окно — начало куска: там ключ тоже есть, если слова стоят в начале абзаца книги.
-            voiceOf(key(window)) ?: if (i < WINDOW - 1) voiceOf(startKey(start, i)) else null
+        val windows = WordWindows(words.map { normalized[it] }, before)
+        val full = keys.lookup(windows.keys)
+        val start = windows.words.take(WINDOW)
+        val prefixes = keys.lookup(LongArray(minOf(words.size, WINDOW - 1)) { startKey(start, it) })
+        val found = IntArray(words.size) { i ->
+            val match = if (i >= windows.firstFull) codeAt(full[i - windows.firstFull]) else -1
+            if (match >= 0) match else prefixes.getOrNull(i)?.let(::codeAt) ?: -1
         }
-        if (found.all { it == null }) return null
-        // An external context can accidentally make a single leading window match another reply.
-        // Do not paint a long, otherwise unknown fragment with that one speaker. A paragraph-start
-        // anchor or at least two in-fragment windows is independent of the reader's mutable history.
-        val anchoredStart = words.take(WINDOW - 1).indices.any { voiceOf(startKey(start, it)) != null }
-        if (words.size >= WINDOW * 2 && !anchoredStart && found.drop(WINDOW - 1).count { it != null } < 2) return null
-        // A word not found takes the voice of the word before it (or, at the start, the first one found).
-        val filled = ArrayList<Voice>(found.size)
-        var last = found.first { it != null }!!
-        for (v in found) { if (v != null) last = v; filled += last }
-        val cuts = mutableListOf(0); val voices = mutableListOf(filled[0])
-        for (i in 1 until words.size) if (filled[i] != filled[i - 1]) {
-            // Punctuation right before a word (a dash before a remark) goes with that word.
+        val offsets = IntArray(words.size) { i ->
+            // Attach the punctuation before a word to that word's voice.
             var u = words[i]
-            while (u > 0 && letters(units[u - 1].value).isEmpty()) u--
-            val cut = units[u].range.first
-            if (cut > cuts.last()) { cuts += cut; voices += filled[i] }
+            while (u > 0 && normalized[u - 1].isEmpty()) u--
+            units[u].range.first
         }
-        val parts = voices.indices.map { i ->
-            val v = voices[i]
-            VoiceRoleText(text.substring(cuts[i], cuts.getOrNull(i + 1) ?: text.length), v.role, v.speaker, voice(v.role, v.speaker))
+        val anchoredStart = prefixes.any { it >= 0 }
+        val spans = NativeBookIndex.roles(found, offsets, anchoredStart) ?: roleSpans(found, offsets, anchoredStart)
+        if (spans.isEmpty()) return null
+        val parts = List(spans.size / 2) { i ->
+            val at = i * 2
+            val v = codes[spans[at + 1]]
+            VoiceRoleText(text.substring(spans[at], spans.getOrElse(at + 2) { text.length }),
+                v.role, v.speaker, voice(v.role, v.speaker))
         }
         return parts.takeIf { it.joinToString("") { p -> p.text } == text }
+    }
+
+    private fun roleSpans(matches: IntArray, offsets: IntArray, anchoredStart: Boolean): IntArray {
+        var previous = matches.firstOrNull { it >= 0 } ?: return IntArray(0)
+        // Do not paint a long unknown fragment from a single match in the reader's history.
+        if (matches.size >= WINDOW * 2 && !anchoredStart &&
+            (WINDOW - 1 until matches.size).count { matches[it] >= 0 } < 2) return IntArray(0)
+        val spans = mutableListOf(0, previous)
+        var lastCut = 0
+        for (i in 1 until matches.size) {
+            val next = matches[i]
+            if (next >= 0 && next != previous) {
+                val offset = offsets[i]
+                if (offset > lastCut) {
+                    spans += offset
+                    spans += next
+                    lastCut = offset
+                }
+                previous = next
+            }
+        }
+        return spans.toIntArray()
     }
 
     companion object {
@@ -66,7 +86,7 @@ class ReplyIndex private constructor(private val keys: LongArray, private val va
 
         /** Lowercase letters and digits of a word (ё → е, no stress marks). */
         fun letters(word: String) = BookFingerprint.letters(word)
-        fun key(window: Collection<String>) = BookFingerprint.hash(window.joinToString(" "))
+        fun key(window: Collection<String>) = BookFingerprint.hashWords(window)
         /** Separate namespace for the first words of a paragraph: enough following words identify its beginning
          * when a reader starts here without the preceding paragraph. Ordinary word windows stay unchanged. */
         private fun startKey(words: List<String>, offset: Int) = BookFingerprint.hash("\u0001start$offset " + words.joinToString(" "))
@@ -93,10 +113,27 @@ class ReplyIndex private constructor(private val keys: LongArray, private val va
             val size get() = entries.size
             val clashes get() = clash.size
             fun add(paragraph: String, plan: List<VoiceRoleText>?) {
-                val roleAt: Array<VoiceRoleText?>? = plan?.takeIf { it.joinToString("") { p -> p.text } == paragraph }?.let { p ->
-                    val a = arrayOfNulls<VoiceRoleText>(paragraph.length); var pos = 0
-                    for (part in p) { for (i in part.text.indices) a[pos + i] = part; pos += part.text.length }
-                    a
+                val roles = plan?.let { parts ->
+                    var end = 0
+                    val ends = IntArray(parts.size)
+                    for ((i, part) in parts.withIndex()) {
+                        val count = part.text.length
+                        if (!paragraph.regionMatches(end, part.text, 0, count)) return@let null
+                        end += count
+                        ends[i] = end
+                    }
+                    ends.takeIf { end == paragraph.length }
+                }
+                fun roleAt(offset: Int): VoiceRoleText? {
+                    if (roles == null) return null
+                    // Find the first span whose end is strictly after the word, including empty spans.
+                    var lo = 0
+                    var hi = roles.size
+                    while (lo < hi) {
+                        val mid = (lo + hi) ushr 1
+                        if (roles[mid] <= offset) lo = mid + 1 else hi = mid
+                    }
+                    return plan.getOrNull(lo)
                 }
                 val prefix = ArrayDeque<String>()
                 fun markNarration(k: Long) {
@@ -115,7 +152,7 @@ class ReplyIndex private constructor(private val keys: LongArray, private val va
                 val startWords = startUnits.map { letters(it.value) }
                 for ((i, m) in startUnits.take(WINDOW - 1).withIndex()) {
                     val k = startKey(startWords, i)
-                    val part = roleAt?.get(m.range.first + m.value.indexOfFirst { it.isLetterOrDigit() })
+                    val part = roleAt(m.range.first + m.value.indexOfFirst { it.isLetterOrDigit() })
                     if (part == null) markNarration(k)
                     else putVoice(k, Voice(part.role, part.character?.takeIf { part.role != VoiceRole.AUTHOR }))
                 }
@@ -126,14 +163,14 @@ class ReplyIndex private constructor(private val keys: LongArray, private val va
                     // выпадали, и первая реплика абзаца читалась голосом рассказчика.
                     if (window.isEmpty()) continue
                     val k = key(window)
-                    if (roleAt == null) {
+                    if (roles == null) {
                         markNarration(k)
                         // A reader can start a paragraph without preceding words. Protect its short initial windows
                         // too, against the short keys at the beginning of a dialogue/book.
                         if (prefix.size < WINDOW - 1) { prefix.addLast(w); markNarration(key(prefix)) }
                         continue
                     }
-                    val part = roleAt[m.range.first + m.value.indexOfFirst { it.isLetterOrDigit() }] ?: continue
+                    val part = roleAt(m.range.first + m.value.indexOfFirst { it.isLetterOrDigit() }) ?: continue
                     val v = Voice(part.role, part.character?.takeIf { part.role != VoiceRole.AUTHOR })
                     putVoice(k, v)
                 }
@@ -161,9 +198,9 @@ class ReplyIndex private constructor(private val keys: LongArray, private val va
                 require(values[i] in 0 until voices.size) { "Некорректная разметка реплик" }
                 require(i == 0 || keys[i] > keys[i - 1]) { "Разметка реплик не упорядочена" }
             }
-            return ReplyIndex(keys, values, voices)
+            return ReplyIndex(BookIndexKeys(keys), values, voices)
         }
 
-        val EMPTY = ReplyIndex(LongArray(0), ShortArray(0), emptyList())
+        val EMPTY = ReplyIndex(BookIndexKeys(LongArray(0)), ShortArray(0), emptyList())
     }
 }

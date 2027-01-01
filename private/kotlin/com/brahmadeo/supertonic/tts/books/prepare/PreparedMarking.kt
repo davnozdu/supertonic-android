@@ -85,7 +85,7 @@ object PreparedMarking {
                       cancel: LlmProviders.CloudCancellation, names: Map<String, String>,
                       bookNames: Set<String> = emptySet()): List<String> {
         val namesKey = names.toSortedMap().entries.joinToString("|") { "${it.key}=${it.value}" }
-        val key = BookPreparationPlan.hash(("dict-text-v2\n${source.label}\n$namesKey\n" + batch.joinToString("\u0000")).toByteArray()).take(32)
+        val key = BookPreparationPlan.hash(("dict-text-v2\n${if (com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.active(ctx)) "ra2-${com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.choice(ctx)?.id}\n" else ""}${source.label}\n$namesKey\n" + batch.joinToString("\u0000")).toByteArray()).take(32)
         val cache = File(folder, "dtext.$key.json")
         if (cache.isFile) {
             val lines = runCatching { cache.readLines() }.getOrDefault(emptyList())

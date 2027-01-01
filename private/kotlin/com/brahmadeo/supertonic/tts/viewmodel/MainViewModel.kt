@@ -107,7 +107,7 @@ class MainViewModel : ViewModel() {
     var downloadStatus = mutableStateOf("Checking assets...")
     var downloadError = mutableStateOf<String?>(null)
     var showModelSelection = mutableStateOf(false)
-    var selectedModel = mutableStateOf("standard")
+    var selectedModel = mutableStateOf(com.brahmadeo.supertonic.tts.utils.AssetManager.DEFAULT_MODEL)
 
     // Dialog State
     var showQueueDialog = mutableStateOf(false)

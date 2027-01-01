@@ -10,11 +10,12 @@ import java.io.File
 internal object MusicBank {
     private val conversions = java.util.concurrent.ConcurrentHashMap<String, Any>()
     private data class Candidate(val file: File, val prompt: String, val ready: Boolean)
-    fun find(context: Context, prompt: String, salt: Int, online: Boolean, cancelled: () -> Boolean, inFlight: Set<String> = emptySet()): File? {
+    fun find(context: Context, prompt: String, salt: Int, online: Boolean, cancelled: () -> Boolean, inFlight: Set<String> = emptySet(),
+             /** Только настоящие записи: без музыки генератора. */ recorded: Boolean = false): File? {
         val candidates = mutableListOf<Candidate>()
-        GeneratedMusic.list(context).forEach { candidates += Candidate(it.file, MusicEnhance.prompt(it.prompt), true) }
+        if (!recorded) GeneratedMusic.list(context).forEach { candidates += Candidate(it.file, MusicEnhance.prompt(it.prompt), true) }
         // Existing book music has an exact reconstruction of the intensity-specific prompt.
-        File(context.filesDir, "books").listFiles()?.filter { it.isDirectory && it.name.matches(Regex("[a-f0-9]{64}")) }?.forEach bookLoop@ { book ->
+        File(context.filesDir, "books").takeIf { !recorded }?.listFiles()?.filter { it.isDirectory && it.name.matches(Regex("[a-f0-9]{64}")) }?.forEach bookLoop@ { book ->
             if (cancelled()) throw InterruptedException("cancelled")
             val dir = File(book, "ambience")
             val manifest = runCatching { JSONObject(File(dir, "sounds.json").readText()) }.getOrNull() ?: return@bookLoop
@@ -29,7 +30,7 @@ internal object MusicBank {
             }
         }
         // Titles such as "Stillness of Ink" do not establish mood or instrumentation. Untagged tracks are skipped.
-        MusicCatalog.tracks(context).filter { it.prompt.isNotBlank() }.forEach { track ->
+        MusicCatalog.tracks(context).filter { !recorded && it.prompt.isNotBlank() }.forEach { track ->
             MusicCatalog.ready(context, track)?.let { candidates += Candidate(it, track.prompt, false) }
         }
         // Постоянная локальная база темпераментов сцен (ужас, погоня, нагнетание, комедия, романтика…).

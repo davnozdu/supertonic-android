@@ -156,6 +156,14 @@ internal object TemperamentBank {
         return out
     }
 
+    /** Автор и лицензия клипа этой базы (null: файл не отсюда). */
+    @Synchronized
+    fun credit(context: Context, file: File): JSONObject? {
+        if (file.parentFile != dir(context)) return null
+        val arr = read(context)
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.firstOrNull { it.optString("file") == file.name }
+    }
+
     /** Подбирает до 6 подходящих клипов базы темпераментов на лету для уже подготовленной книги (fallback). */
     fun matchForMood(context: Context, query: String, limit: Int = 6): List<File> {
         if (query.isBlank()) return emptyList()

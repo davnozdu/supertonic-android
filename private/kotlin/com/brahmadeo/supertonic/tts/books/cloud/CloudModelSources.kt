@@ -10,6 +10,8 @@ internal data class CloudModelSource(val provider: String, val model: String) {
             val catalogId = when (provider) {
                 "deepseek" -> "deepseek"
                 "ollama" -> "ollama-cloud"
+                // Skaz Cloud сверяет модели с каталогом Models.dev, где Gemini API числится как «google».
+                "gemini" -> "google"
                 else -> return null
             }
             return if (model.length <= 128 && modelId.matches(model)) CloudModelSource(catalogId, model) else null

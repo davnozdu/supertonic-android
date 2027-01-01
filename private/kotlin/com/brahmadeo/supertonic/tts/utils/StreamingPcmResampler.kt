@@ -8,7 +8,7 @@ class StreamingPcmResampler(private val sourceRate: Int, private val targetRate:
     init { require(sourceRate in 8000..192000 && targetRate in 8000..192000) }
     private val taps: DoubleArray? = if (targetRate < sourceRate) lowPass(0.45 * targetRate / sourceRate) else null
     private val delay = taps?.let { (it.size - 1) / 2 } ?: 0
-    private val window = DoubleArray(taps?.size ?: 0)   // last inputs, newest at the end
+    private val historyPcm = ShortArray((taps?.size ?: 1) - 1)  // newest at the end
     private var filterSeen = 0L                          // samples (inputs and tail zeros) that entered the filter
     private var inputs = 0L                              // real input samples
     private var filterEmitted = 0L                       // filtered samples passed on
@@ -29,19 +29,32 @@ class StreamingPcmResampler(private val sourceRate: Int, private val targetRate:
      * the stream and are dropped, the last ones come out of [finish]. Exactly one output per input overall. */
     private fun filter(bytes: ByteArray?, count: Int): ByteArray {
         val h = taps!!
-        val out = java.io.ByteArrayOutputStream(count * 2)
-        for (i in 0 until count) {
-            val x = if (bytes == null) 0.0 else ((bytes[i * 2].toInt() and 255) or (bytes[i * 2 + 1].toInt() shl 8)).toShort().toDouble()
-            System.arraycopy(window, 1, window, 0, window.size - 1); window[window.size - 1] = x
-            filterSeen++
-            if (filterSeen <= delay) continue
-            var y = 0.0
-            for (k in h.indices) y += h[k] * window[window.size - 1 - k]
-            val v = Math.round(y).toInt().coerceIn(-32768, 32767)
-            out.write(v and 255); out.write((v shr 8) and 255); filterEmitted++
+        val skip = (delay - filterSeen).coerceIn(0L, count.toLong()).toInt()
+        val native = if (bytes != null && count >= 256) NativeAudioDsp.filter(historyPcm, bytes, h, skip) else null
+        val out = native ?: ByteArray((count - skip) * 2).also { result ->
+            for (i in skip until count) {
+                var y = 0.0
+                for (k in h.indices) {
+                    val at = i - k
+                    val value = if (at < 0) historyPcm[historyPcm.size + at] else pcmSample(bytes, at)
+                    y += h[k] * value
+                }
+                val rounded = Math.round(y).toInt().coerceIn(-32768, 32767)
+                val p = (i - skip) * 2
+                result[p] = rounded.toByte()
+                result[p + 1] = (rounded shr 8).toByte()
+            }
         }
-        return out.toByteArray()
+        val newer = minOf(count, historyPcm.size)
+        historyPcm.copyInto(historyPcm, endIndex = historyPcm.size, startIndex = newer)
+        for (i in 0 until newer) historyPcm[historyPcm.size - newer + i] = pcmSample(bytes, count - newer + i)
+        filterSeen += count
+        filterEmitted += count - skip
+        return out
     }
+
+    private fun pcmSample(bytes: ByteArray?, index: Int): Short =
+        if (bytes == null) 0 else ((bytes[index * 2].toInt() and 255) or (bytes[index * 2 + 1].toInt() shl 8)).toShort()
 
     private fun interpolate(bytes: ByteArray): ByteArray {
         if (bytes.isEmpty()) return bytes
@@ -53,29 +66,39 @@ class StreamingPcmResampler(private val sourceRate: Int, private val targetRate:
             val p = ((index - start) * 2).toInt()
             return ((bytes[p].toInt() and 255) or (bytes[p + 1].toInt() shl 8)).toShort().toInt()
         }
-        val output = java.io.ByteArrayOutputStream()
-        while (true) {
-            if (emitted >= received * targetRate / sourceRate) break
-            val position = emitted * sourceRate
-            val left = position / targetRate
-            val fraction = position % targetRate
-            if (left >= received || (fraction != 0L && left + 1 >= received)) break
-            val a = sample(left)
-            val value = if (fraction == 0L) a else (a + (sample(left + 1) - a) * fraction.toDouble() / targetRate).toInt()
-            output.write(value and 255); output.write((value shr 8) and 255); emitted++
+        val until = minOf(received * targetRate / sourceRate, (received - 1) * targetRate / sourceRate + 1)
+        val native = if (bytes.size >= 512 && until > emitted) {
+            NativeAudioDsp.interpolate(bytes, history, start, emitted, until, sourceRate, targetRate)
+        } else null
+        val output = native ?: ByteArray(((until - emitted).coerceAtLeast(0) * 2).toInt()).also { result ->
+            var p = 0
+            while (emitted < until) {
+                val position = emitted * sourceRate
+                val left = position / targetRate
+                val fraction = position % targetRate
+                val a = sample(left)
+                val value = if (fraction == 0L) a else (a + (sample(left + 1) - a) * fraction.toDouble() / targetRate).toInt()
+                result[p++] = value.toByte()
+                result[p++] = (value shr 8).toByte()
+                emitted++
+            }
         }
+        if (native != null) emitted = until
         last = sample(received - 1)
         history = IntArray(minOf(historyLimit.toLong(), received).toInt()) { i -> sample(received - minOf(historyLimit.toLong(), received) + i) }
-        return output.toByteArray()
+        return output
     }
     fun finish(): ByteArray {
         check(!ended)
         // The filter's tail: zeros push out the samples still owed, exactly one output per real input.
-        val owed = java.io.ByteArrayOutputStream()
-        if (taps != null) while (filterEmitted < inputs) owed.write(filter(null, 1))
-        val tail = interpolate(owed.toByteArray())
+        val tail = if (taps != null && filterEmitted < inputs) interpolate(filter(null, delay)) else ByteArray(0)
         ended = true
-        return tail + finishInterpolation()
+        val rest = finishInterpolation()
+        return when {
+            tail.isEmpty() -> rest
+            rest.isEmpty() -> tail
+            else -> tail + rest
+        }
     }
 
     private fun finishInterpolation(): ByteArray {

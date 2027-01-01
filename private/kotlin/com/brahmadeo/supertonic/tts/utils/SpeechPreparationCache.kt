@@ -11,8 +11,8 @@ object SpeechPreparationCache {
     val generation: Long get() = revision.get()
     private val cleaner = Executors.newSingleThreadExecutor { Thread(it,"SpeechCacheClear").apply { isDaemon=true } }
     private val keys = setOf("selected_model","selected_voice","selected_voice_2","is_mixing_enabled","mix_alpha","is_advanced_normalization","selected_lang","speed","diffusion_steps",
-        "local_russian_stress","reader_early_prepare","reader_pcm_cache_mb","tera_punctuation_pauses","tera_short_word_cap","npu_enabled","tera_npu_sampler_steps","tera_teacher","tera_int8","tera_steps","tera_noise_scale","tera_lower_names","tera_comma_quotes","shtorm_temperature","shtorm_brightness_db","shtorm_int8","shtorm_steps","kokoro_full_precision","shtorm_slow",
-        "tera_comma_pause_ms","tera_sentence_pause_ms","silero_intonation","silero_fixed_pauses","silero_every_comma",BracketReading.KEY,VoiceTempo.KEY,"foreign_tts","foreign_engine","foreign_language","foreign_languages", com.brahmadeo.supertonic.tts.ambience.VoiceRoom.KEY, com.brahmadeo.supertonic.tts.ambience.VoiceRoom.STRENGTH) + StressOptions.keys + SpeechFilters.keys
+        "local_russian_stress","reader_early_prepare","reader_pcm_cache_mb","tera_punctuation_pauses","tera_short_word_cap","npu_enabled","tera_npu_sampler_steps","tera_teacher","tera_int8","tera_steps","tera_noise_scale","tera_lower_names","tera_comma_quotes","shtorm_temperature","shtorm_brightness_db","shtorm_int8","shtorm_c_engine","shtorm_c_decoder","silero_c_engine","shtorm_steps","kokoro_full_precision","shtorm_slow",
+        "tera_comma_pause_ms","tera_sentence_pause_ms","silero_intonation","silero_fixed_pauses","silero_every_comma",BracketReading.KEY,VoiceTempo.KEY,"foreign_tts","foreign_engine","foreign_language","foreign_languages", com.brahmadeo.supertonic.tts.ambience.VoiceRoom.KEY, com.brahmadeo.supertonic.tts.ambience.VoiceRoom.STRENGTH) + StressOptions.keys + StressOptions.RUACCENT2 + SpeechFilters.keys
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key?.startsWith(EngineThreadPolicy.PREFIX) == true) {
             revision.incrementAndGet()
@@ -42,6 +42,7 @@ object SpeechPreparationCache {
         context?.let { com.brahmadeo.supertonic.tts.llm.ReaderAudioAhead.invalidate(it) } ?: com.brahmadeo.supertonic.tts.llm.ReaderAudioAhead.cancel()
         cleaner.execute {
             com.brahmadeo.supertonic.tts.local.LocalRussianStress.clearCache()
+            com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.clearCache()
         }
         android.util.Log.i("SpeechCache","Preparation caches invalidated generation=$generation; current playback retained")
     }

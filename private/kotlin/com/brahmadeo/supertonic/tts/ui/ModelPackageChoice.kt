@@ -1,19 +1,24 @@
 package com.brahmadeo.supertonic.tts.ui
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.brahmadeo.supertonic.tts.kokoro.KokoroDownload
 import com.brahmadeo.supertonic.tts.pocket.PocketDownload
+import com.brahmadeo.supertonic.tts.silero.NativeSilero
+import com.brahmadeo.supertonic.tts.silero.SileroDownload
 import com.brahmadeo.supertonic.tts.tera.TeraQuality
 import com.brahmadeo.supertonic.tts.utils.AssetManager
 import kotlinx.coroutines.launch
@@ -24,6 +29,22 @@ import kotlinx.coroutines.launch
 fun ModelPackageChoice(model: String) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("SupertonicPrefs", Context.MODE_PRIVATE) }
+    if (model == AssetManager.SILERO_MODEL) {
+        var requested by remember(prefs) { mutableStateOf(prefs.getBoolean(NativeSilero.KEY, false)) }
+        val ready = SileroDownload.supported() && NativeSilero.file(SileroDownload.root(context)).length() > 0
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CEngineSwitch("Silero", ready, requested) {
+                requested = it
+                prefs.edit().putBoolean(NativeSilero.KEY, it).apply()
+            }
+            Text(
+                if (ready) "C-движок экспериментальный. При сбое используется PyTorch."
+                else "Файлы C-движка не установлены. Используется PyTorch.",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        return
+    }
     val kokoro = model == AssetManager.KOKORO_MODEL
     val tera = model == AssetManager.TERA_MODEL
     if (!kokoro && !tera && model != AssetManager.POCKET_MODEL) return
@@ -65,7 +86,65 @@ fun ModelPackageChoice(model: String) {
             }
         }) { Text(if (kokoro) "Скачать полную точность · 622 МБ" else "Скачать спокойную подачу · ${PocketDownload.slowSizeMb(context)} МБ") }
         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
-        if (!kokoro) { ShtormInt8(); ShtormQuality() }
+        if (!kokoro) {
+            androidx.compose.runtime.key(enabled) { ShtormInt8() }
+            ShtormFastDecoder()
+            ShtormEngineChoice()
+            ShtormQuality()
+        }
+    }
+}
+
+/** The C decoder needs nothing downloaded: on by default, the switch is for comparing by ear. */
+@Composable
+private fun ShtormFastDecoder() {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("SupertonicPrefs", Context.MODE_PRIVATE) }
+    var on by remember { mutableStateOf(PocketDownload.fastDecoder(context)) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Быстрый декодер Shtorm", Modifier.weight(1f))
+        Switch(checked = on, onCheckedChange = { on = it; prefs.edit().putBoolean(PocketDownload.FAST_DECODER, it).apply() })
+    }
+    Text("Меньше нагрузка на процессор и меньше памяти, скачивать ничего не нужно. Выключите, если услышите разницу.",
+        style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun ShtormEngineChoice() {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("SupertonicPrefs", Context.MODE_PRIVATE) }
+    var slow by remember(prefs) { mutableStateOf(PocketDownload.slowEnabled(context)) }
+    var int8 by remember(prefs) { mutableStateOf(PocketDownload.int8Enabled(context, slow)) }
+    var requested by remember(prefs) { mutableStateOf(prefs.getBoolean(PocketDownload.C_KEY, false)) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+            if (changed == null || changed == PocketDownload.SLOW_KEY || changed == PocketDownload.INT8_KEY ||
+                changed == PocketDownload.C_KEY) {
+                slow = PocketDownload.slowEnabled(context)
+                int8 = PocketDownload.int8Enabled(context, slow)
+                requested = prefs.getBoolean(PocketDownload.C_KEY, false)
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val ready = PocketDownload.cReady(context, slow, int8)
+    CEngineSwitch("Shtorm", ready, requested) {
+        prefs.edit().putBoolean(PocketDownload.C_KEY, it).apply()
+    }
+    val description = when {
+        !ready -> "Для выбранной подачи и точности пока нет файлов C-движка. Используется ONNX Runtime."
+        int8 -> "Точность 8 бит сохранится: она бережёт память. Меньше процессора и заряда с C-движком тратит «Полная точность»."
+        else -> "C-движок FP16: самый экономный режим Shtorm по процессору. Сравните звучание с обычным режимом."
+    }
+    Text(description, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun CEngineSwitch(model: String, ready: Boolean, requested: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("C-движок $model · эксперимент", Modifier.weight(1f))
+        Switch(checked = requested, enabled = ready || requested, onCheckedChange = onChange)
     }
 }
 

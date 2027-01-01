@@ -104,6 +104,7 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
     private var audioTrack: AudioTrack? = null
     private var lastTrackRate: Int = -1
     private var trackChannels: Int = 1
+    private val sleepPcm = SleepPcm()
     @Volatile private var isPlaying = false
     @Volatile private var voiceTestPlayback = false
     @Volatile private var isSynthesizing = false
@@ -204,12 +205,6 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
             setReferenceCounted(false)
         }
         
-        val modelPath = File(filesDir, "${com.brahmadeo.supertonic.tts.utils.AssetManager.MODEL_VERSION}/onnx").absolutePath
-        val libPath = applicationInfo.nativeLibraryDir + "/libonnxruntime.so"
-        if (!com.brahmadeo.supertonic.tts.utils.AssetManager.isRussianModel(this) &&
-            com.brahmadeo.supertonic.tts.utils.AssetManager.getModelType(this) != "android_optimized_int8") {
-            SupertonicTTS.initialize(modelPath, libPath, xnnThreads = SupertonicTTS.recommendedXnnThreads(this))
-        }
         // Prewarm: synthesize a throwaway "." in the background so XNNPACK
         // JITs its kernels and ORT lays out activation buffers before the
         // user's first real request. Saves ~300-700 ms off the first audible
@@ -233,12 +228,6 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
             pause()
         } else if (intent?.action == "RESET_ENGINE") {
             SupertonicTTS.release()
-            val modelPath = File(filesDir, "${com.brahmadeo.supertonic.tts.utils.AssetManager.MODEL_VERSION}/onnx").absolutePath
-            val libPath = applicationInfo.nativeLibraryDir + "/libonnxruntime.so"
-            if (!com.brahmadeo.supertonic.tts.utils.AssetManager.isRussianModel(this) &&
-                com.brahmadeo.supertonic.tts.utils.AssetManager.getModelType(this) != "android_optimized_int8") {
-                SupertonicTTS.initialize(modelPath, libPath, xnnThreads = SupertonicTTS.recommendedXnnThreads(this))
-            }
         }
         return START_NOT_STICKY
     }
@@ -319,6 +308,7 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                     if (audioTrack?.state == AudioTrack.STATE_INITIALIZED &&
                         audioTrack?.playState != AudioTrack.PLAYSTATE_PLAYING) {
                         audioTrack?.play()
+                        if (!voiceTestPlayback) SleepTimer.noteReadingActivity(this@PlaybackService)
                     }
                 } catch (e: IllegalStateException) {
                     Log.e(TAG, "AudioTrack.play() failed", e)
@@ -532,7 +522,6 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                             nextItem = QueueManager.next()
                         }
                         if (nextItem == null) break
-                        SupertonicTTS.reset()
                         try { queue(AudioPacket(silenceBytes(300))) } catch (_: Exception) { break }
                         curText = nextItem.text
                         curLang = autoDetectRussian(nextItem.text, nextItem.lang)
@@ -650,6 +639,11 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
         if (SupertonicTTS.isCancelled()) return false
 
         var offset = 0
+        // The block being written, shaped by the sleep timer (null: as it is). A partly accepted block is written on, not
+        // shaped again.
+        var blockStart = 0
+        var blockEnd = 0
+        var block: ByteArray? = null
         while (offset < data.size) {
             if (SupertonicTTS.isCancelled()) return false
             // Pause: hold inference thread (and therefore the JNI callback) until resumed.
@@ -658,9 +652,17 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
             }
             if (SupertonicTTS.isCancelled()) return false
 
-            val toWrite = (data.size - offset).coerceAtMost(AUDIO_WRITE_CHUNK_SIZE)
+            if (offset >= blockEnd) {
+                blockStart = offset
+                blockEnd = (offset + AUDIO_WRITE_CHUNK_SIZE).coerceAtMost(data.size)
+                val gain = if (voiceTestPlayback) 1f else SleepTimer.audioGain()
+                val cozy = !voiceTestPlayback && SleepTimer.isCozyActive()
+                block = sleepPcm.process(data, gain, cozy, trackChannels, blockStart, blockEnd - blockStart)
+            }
+            val shaped = block
             val written = try {
-                t.write(data, offset, toWrite, AudioTrack.WRITE_BLOCKING)
+                if (shaped != null) t.write(shaped, offset - blockStart, blockEnd - offset, AudioTrack.WRITE_BLOCKING)
+                else t.write(data, offset, blockEnd - offset, AudioTrack.WRITE_BLOCKING)
             } catch (e: Exception) {
                 Log.e(TAG, "AudioTrack write exception", e)
                 return false

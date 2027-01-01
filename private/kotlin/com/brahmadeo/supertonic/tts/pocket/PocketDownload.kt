@@ -91,6 +91,18 @@ object PocketDownload {
         }
     /** Folder the native runtime loads (models, tokenizer and the voice cache). */
     fun modelDir(context: Context, slow: Boolean=slowEnabled(context))=if(slow) slowRoot(context) else root(context)
+    /** Skaz C engine (shtorm_main.h / shtorm_flow.h): text conditioner, main transformer and flow head without
+     * ONNX Runtime. Weights in <model>/skaz-c: main_q8.bin («8 бит») or main_f16.bin, and flow.bin. */
+    const val C_KEY="shtorm_c_engine"
+    /** The sound decoder in C (shtorm_mimi.h): about half the processor time of ONNX Runtime and the same sound. Its
+     * weights are made on the phone once, from the decoder already downloaded; if anything fails, ONNX Runtime decodes. */
+    const val FAST_DECODER="shtorm_c_decoder"
+    fun fastDecoder(context: Context)=context.getSharedPreferences("SupertonicPrefs",0).getBoolean(FAST_DECODER,true)
+    fun cDir(context: Context, slow: Boolean)=File(modelDir(context,slow),"skaz-c")
+    fun cReady(context: Context, slow: Boolean, int8: Boolean): Boolean = cDir(context,slow).let { dir ->
+        File(dir,if(int8) "main_q8.bin" else "main_f16.bin").length()>0 && File(dir,"flow.bin").length()>0 }
+    fun cEnabled(context: Context, slow: Boolean, int8: Boolean)=
+        context.getSharedPreferences("SupertonicPrefs",0).getBoolean(C_KEY,false) && cReady(context,slow,int8)
     suspend fun downloadSlow(context: Context, progress: (String,Float)->Unit) =
         com.brahmadeo.supertonic.tts.utils.ModelDownloadForeground.run(context) {
             withContext(Dispatchers.IO) { lock.withLock {

@@ -6,7 +6,6 @@ object EngineThreadPolicy {
     fun maximum(processors: Int): Int = processors.coerceIn(1, 16)
     fun recommended(model: String, processors: Int): Int =
         (when {
-            model == "standard" || model.startsWith("android_optimized") -> 6
             model == "kokoro_ru_v2" -> 4
             else -> 2
         })

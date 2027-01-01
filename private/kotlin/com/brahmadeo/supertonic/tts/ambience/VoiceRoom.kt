@@ -85,66 +85,10 @@ object VoiceRoom {
     fun acoustics(location: SceneIndex.Location) = RoomAcoustics.ofLocation(location.acoustics, location.name, location.sound, ROOMS.keys)
 
     /** Streaming reverb of 16-bit little-endian mono PCM at [rate]. */
-    class Stream(rate: Int, private val room: Room, strength: Int = 100) {
-        private val scale = rate / 44100f
-        private val amount = strength / 100f
-        private val wetMix = (room.wet * amount).coerceAtMost(0.4f)
-        private val echo = FloatArray(if (room.echoMs > 0) maxOf(1, room.echoMs * rate / 1000) else 0)
-        private var echoAt = 0
-        private val combs = intArrayOf(1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617).map { Comb((it * scale).toInt().coerceAtLeast(8)) }
-        private val passes = intArrayOf(556, 441, 341, 225).map { AllPass((it * scale).toInt().coerceAtLeast(4)) }
-        private var odd: Byte? = null
-        // Приглушение: два однополюсных фильтра подряд — верх гаснет плавно, без «бульканья».
-        private var low1 = 0f
-        private var low2 = 0f
+    class Stream(rate: Int, room: Room, strength: Int = 100) {
+        private val reverb = com.brahmadeo.supertonic.tts.utils.RoomReverb(rate, room.size, room.damp, room.wet,
+            room.muffle, room.echoMs, room.echoFeedback, room.echoLevel, strength)
 
-        private inner class Comb(n: Int) {
-            val buf = FloatArray(n); var i = 0; var store = 0f
-            fun run(x: Float): Float {
-                val y = buf[i]
-                store = y * (1 - room.damp) + store * room.damp
-                buf[i] = x + store * room.size
-                if (++i == buf.size) i = 0
-                return y
-            }
-        }
-        private class AllPass(n: Int) {
-            val buf = FloatArray(n); var i = 0
-            fun run(x: Float): Float {
-                val b = buf[i]; val y = -x + b
-                buf[i] = x + b * 0.5f
-                if (++i == buf.size) i = 0
-                return y
-            }
-        }
-
-        fun feed(bytes: ByteArray): ByteArray {
-            val data = odd?.let { byteArrayOf(it) + bytes } ?: bytes
-            val n = data.size / 2
-            odd = if (data.size % 2 == 1) data.last() else null
-            val out = ByteArray(n * 2)
-            for (k in 0 until n) {
-                val raw = ((data[2 * k].toInt() and 255) or (data[2 * k + 1].toInt() shl 8)).toShort() / 32768f
-                val x = if (room.muffle > 0f) {
-                    val a = (1f - room.muffle * 0.85f).coerceIn(0.02f, 1f)
-                    low1 += a * (raw - low1); low2 += a * (low1 - low2); low2
-                } else raw
-                var wet = 0f
-                for (c in combs) wet += c.run(x * 0.015f)
-                for (a in passes) wet = a.run(wet)
-                var y = x * (1 - wetMix) + wet * 3f * wetMix
-                if (echo.isNotEmpty()) {
-                    // A repeating reflection off far walls: the delayed sound, fed back a little each time.
-                    val e = echo[echoAt]
-                    echo[echoAt] = x + e * room.echoFeedback
-                    if (++echoAt == echo.size) echoAt = 0
-                    y += e * room.echoLevel * amount
-                }
-                y = y.coerceIn(-1f, 1f)
-                val s = (y * 32767f).toInt()
-                out[2 * k] = s.toByte(); out[2 * k + 1] = (s shr 8).toByte()
-            }
-            return out
-        }
+        fun feed(bytes: ByteArray): ByteArray = reverb.feed(bytes)
     }
 }

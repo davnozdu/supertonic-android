@@ -21,7 +21,9 @@ object BookTextSpacing {
     /** One spelling of the same text for every step: invisible characters removed, letters composed (е + ◌̈ = ё,
      * и + ◌̆ = й), a grave stress mark made acute, Latin letters inside a Cyrillic word made Cyrillic. Foreign words
      * (only Latin letters) stay as they are: they go to the other TTS engine. */
-    fun canonical(text: String): String {
+    fun canonical(text: String): String = NativeBookText.prepare(text, spacing = false) ?: canonicalJvm(text)
+
+    private fun canonicalJvm(text: String): String {
         var t = if (text.any { it in INVISIBLE }) text.filterNot { it in INVISIBLE } else text
         if (t.any { it.code in 0x300..0x36F || it in "ѐѝЀЍ" }) {
             t = java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFC)
@@ -36,7 +38,7 @@ object BookTextSpacing {
         return t
     }
     fun normalize(text: String): String {
-        val spaced = canonical(text).map { c -> when {
+        val spaced = NativeBookText.prepare(text, spacing = true) ?: canonicalJvm(text).map { c -> when {
             c == '\n' || c == '\r' -> c
             c.isWhitespace() || Character.isSpaceChar(c) || c == '\u200b' || c == '\u0085' -> ' '
             c in "\u2010\u2011\u2012\u2043\u2212\uFE63\uFF0D" -> '-'

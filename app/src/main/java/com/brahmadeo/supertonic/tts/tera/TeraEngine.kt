@@ -26,10 +26,14 @@ import kotlin.math.roundToInt
 class TeraEngine(private val root: File, context: Context,
                  val sampler: String = TeraQuality.FAST,
                  private val allowSpinning: Boolean = false,
-                 val threads: Int = com.brahmadeo.supertonic.tts.utils.EngineThreads.selected(context)) : AutoCloseable {
+                 val threads: Int = com.brahmadeo.supertonic.tts.utils.EngineThreads.selected(context),
+                 private val directBuffers: Boolean = true,
+                 allowNpu: Boolean = true) : AutoCloseable {
     private val pausePrefs = context.applicationContext.getSharedPreferences("SupertonicPrefs", Context.MODE_PRIVATE)
     private val env = OrtEnvironment.getEnvironment()
     private val sessions = HashMap<String, OrtSession>()
+    private val vocoderBuffer = TeraVocoderBuffer()
+    private var profile: TeraProfile? = null
     private val options = OrtSession.SessionOptions().apply {
         setIntraOpNumThreads(threads)
         // Four sequential graphs otherwise keep separate pools spinning between runs.
@@ -45,7 +49,7 @@ class TeraEngine(private val root: File, context: Context,
     // Optional NPU vocoder: fixed 16- and 84-frame windows (TeraVocoderChunks). The vocoder is
     // causal, so a shorter window is zero-padded at its end without changing earlier samples.
     private val npuVocoder = HashMap<Int, OrtSession>()
-    val npuRequested = com.brahmadeo.supertonic.tts.utils.Npu.enabled(context)
+    val npuRequested = allowNpu && com.brahmadeo.supertonic.tts.utils.Npu.enabled(context)
     private var npuOff = !npuRequested
     private fun npuSession(frames: Int): OrtSession? {
         if (npuOff || android.os.SystemClock.elapsedRealtime() < npuRetryAt) return null
@@ -106,7 +110,10 @@ class TeraEngine(private val root: File, context: Context,
         android.util.Log.i("TeraTTS", "Loading sampler=$sampler threads=$threads")
         try {
             for (name in listOf("text_encoder", "duration_predictor", sampler, "vocoder")) {
+                val start = System.nanoTime()
                 sessions[name] = env.createSession(File(root, "models/$name.onnx").absolutePath, options)
+                com.brahmadeo.supertonic.tts.utils.DiagLog.i("TeraTTS",
+                    "WRAPPER LOAD graph=$name direct=$directBuffers us=${(System.nanoTime() - start) / 1000}")
             }
             if (sampler == TeraQuality.FAST && !npuSamplerOff) npuBuilder.execute {
                 val started = android.os.SystemClock.elapsedRealtime()
@@ -197,18 +204,47 @@ class TeraEngine(private val root: File, context: Context,
     private fun longTensor(data: LongArray, vararg shape: Long) =
         OnnxTensor.createTensor(env, LongBuffer.wrap(data), shape)
 
-    private fun run(name: String, inputs: Map<String, OnnxTensor>): Pair<FloatArray, LongArray> {
+    private inline fun <T> timed(stage: String, work: () -> T): T {
+        val active = profile ?: return work()
+        val start = System.nanoTime()
+        try {
+            return work()
+        } finally {
+            active.add(stage, System.nanoTime() - start)
+        }
+    }
+
+    private fun execute(name: String, inputs: Map<String, OnnxTensor>, borrowed: OnnxTensor? = null): OrtSession.Result {
         try {
             // The CPU sampler is released once the NPU sampler runs; bring it back if needed.
-            sessions.getOrPut(name) { env.createSession(File(root, "models/$name.onnx").absolutePath, options) }.run(inputs).use { result ->
-                val output = result[0] as OnnxTensor
-                val shape = output.info.shape
-                val data = FloatArray(shape.fold(1L) { a, b -> a * b }.toInt())
-                output.floatBuffer.get(data)
-                return data to shape
+            val session = sessions.getOrPut(name) {
+                timed("reload") { env.createSession(File(root, "models/$name.onnx").absolutePath, options) }
             }
+            return timed(name) { session.run(inputs) }
         } finally {
-            inputs.values.forEach { it.close() }
+            inputs.values.forEach { if (it !== borrowed) it.close() }
+        }
+    }
+
+    private fun copyOutput(tensor: OnnxTensor): FloatArray = timed("readOutput") {
+        FloatArray(tensor.info.shape.fold(1L) { a, b -> a * b }.toInt()).also { tensor.floatBuffer.get(it) }
+    }
+
+    private fun run(name: String, inputs: Map<String, OnnxTensor>, borrowed: OnnxTensor? = null): FloatArray =
+        execute(name, inputs, borrowed).use { copyOutput(it[0] as OnnxTensor) }
+
+    private class TeraProfile {
+        private val stages = LinkedHashMap<String, Long>()
+        private val start = System.nanoTime()
+
+        fun add(stage: String, ns: Long) {
+            stages[stage] = (stages[stage] ?: 0) + ns
+        }
+
+        fun report(direct: Boolean, sampler: String, threads: Int, bytes: Int) {
+            val readings = stages.entries.joinToString(" ") { "${it.key}Us=${it.value / 1000}" }
+            com.brahmadeo.supertonic.tts.utils.DiagLog.i("TeraTTS",
+                "WRAPPER direct=$direct sampler=$sampler threads=$threads bytes=$bytes wallUs=${(System.nanoTime() - start) / 1000} $readings")
         }
     }
 
@@ -216,6 +252,19 @@ class TeraEngine(private val root: File, context: Context,
     fun synthesize(text: String, lang: String, stylePath: String, speed: Float, gain: Float,
                    listener: SupertonicTTS.ProgressListener?, sessionId: Long, skipDictionary: Boolean = false): ByteArray {
         if (closed) return ByteArray(0)
+        val active = if (com.brahmadeo.supertonic.tts.utils.DiagLog.verbose) TeraProfile() else null
+        profile = active
+        try {
+            return synthesizeRequest(text, lang, stylePath, speed, gain, listener, sessionId, skipDictionary)
+                .also { active?.report(directBuffers, sampler, threads, it.size) }
+        } finally {
+            profile = null
+        }
+    }
+
+    private fun synthesizeRequest(text: String, lang: String, stylePath: String, speed: Float, gain: Float,
+                                  listener: SupertonicTTS.ProgressListener?, sessionId: Long,
+                                  skipDictionary: Boolean): ByteArray {
         if (!pausePrefs.getBoolean("tera_punctuation_pauses", true)) return synthesizePart(text, lang, stylePath, speed, gain, listener, sessionId, skipDictionary)
         val parts = TeraPunctuationPauses.split(com.brahmadeo.supertonic.tts.utils.BookTextSpacing.normalize(text),
             pausePrefs.getInt("tera_comma_pause_ms", 180).coerceIn(80, 400),
@@ -239,59 +288,77 @@ class TeraEngine(private val root: File, context: Context,
     private fun synthesizePart(text: String, lang: String, stylePath: String, speed: Float, gain: Float,
                    listener: SupertonicTTS.ProgressListener?, sessionId: Long, skipDictionary: Boolean = false): ByteArray {
         require(lang == "ru") { "TeraTTSv2 preset supports Russian only" }
-        val (styleDp, styleTtl) = voice(stylePath)
-        val punctuated = TeraTextPreparation.punctuation(text)
-        val accented = if (skipDictionary) TeraTextPreparation.explicitStress(punctuated) else accentText(punctuated)
-        val named = if (pausePrefs.getBoolean(LOWER_NAMES, true)) TeraTextPreparation.lowerNames(accented) else accented
-        val stressed = if (pausePrefs.getBoolean(COMMA_QUOTES, false)) TeraTextPreparation.commaQuotes(named) else named
-        val prepared = Normalizer.normalize("<ru>${stressed}</ru>", Normalizer.Form.NFKD)
-        val ids = tokenize(prepared)
-        val durationIds = tokenize(prepared.replace("+", ""))
+        val (styleDp, styleTtl) = timed("voice") { voice(stylePath) }
+        val preparedText = timed("prepare") {
+            val punctuated = TeraTextPreparation.punctuation(text)
+            val accented = if (skipDictionary) TeraTextPreparation.explicitStress(punctuated) else accentText(punctuated)
+            val named = if (pausePrefs.getBoolean(LOWER_NAMES, true)) TeraTextPreparation.lowerNames(accented) else accented
+            val stressed = if (pausePrefs.getBoolean(COMMA_QUOTES, false)) TeraTextPreparation.commaQuotes(named) else named
+            val prepared = Normalizer.normalize("<ru>${stressed}</ru>", Normalizer.Form.NFKD)
+            PreparedText(punctuated, tokenize(prepared), tokenize(prepared.replace("+", "")))
+        }
+        val ids = preparedText.ids
+        val durationIds = preparedText.durationIds
         val textLen = ids.size.toLong()
         val durationLen = durationIds.size.toLong()
         val textMask = FloatArray(ids.size) { 1f }
         val durationMask = FloatArray(durationIds.size) { 1f }
-        val (embedding, embeddingShape) = run("text_encoder", mapOf(
+        val (modelSpeed, stretchRate) = TeraTimeStretch.splitSpeed(speed)
+        val stretching = TeraTimeStretch.needsStretch(stretchRate)
+
+        val sampled = execute("text_encoder", timed("packInput") { mapOf(
             "text_ids" to longTensor(ids, 1, textLen),
             "style_ttl" to floatTensor(styleTtl, 1, 50, 256),
             "text_mask" to floatTensor(textMask, 1, 1, textLen)
-        ))
-        if (SupertonicTTS.isCancelled()) return ByteArray(0)
-        val (duration, _) = run("duration_predictor", mapOf(
-            "text_ids" to longTensor(durationIds, 1, durationLen),
-            "style_dp" to floatTensor(styleDp, 1, 8, 16),
-            "text_mask" to floatTensor(durationMask, 1, 1, durationLen)
-        ))
-        val natural = TeraDurationCap.seconds(duration[0] * TeraVoices.durationScale(stylePath) / 1.05f, punctuated,
-            pausePrefs.getBoolean(TeraDurationCap.KEY, true))
-        // Outside ~0.75…1.5x the model swallows syllables: it speaks at its limit, the rest is time-stretched.
-        val (modelSpeed, stretchRate) = TeraTimeStretch.splitSpeed(speed)
-        val stretching = TeraTimeStretch.needsStretch(stretchRate)
-        val seconds = (natural / modelSpeed).let { if (it.isFinite()) it.coerceAtMost(120f) else it }
-        require(seconds.isFinite() && seconds > 0f)
-        val frames = ceil(seconds * 44100 / 3072).toInt().coerceAtLeast(1)
-        val noise = FloatArray(144 * frames)
-        val random = Random(1234)
-        // Stability <-> expressiveness: the spread of the starting noise (1.0 is the model's own; lower reads
-        // steadier, with fewer skipped or repeated words and a flatter intonation). From the TeraTTS fork 1.6.12.
-        val noiseScale = pausePrefs.getFloat(NOISE_SCALE, 1f).coerceIn(0.4f, 1f)
-        for (i in noise.indices) noise[i] = random.nextGaussian().toFloat() * noiseScale
-        val samplerStarted = android.os.SystemClock.elapsedRealtime()
-        val hybrid = npuSampler?.let { npuS ->
-            try { npuS.sample(noise, frames, embedding, embeddingShape.last().toInt(), styleTtl)
-                .also { sessions.remove(sampler)?.close() } }
-            catch (t: Throwable) { disableNpuSampler("run ${t.javaClass.simpleName}: ${t.message?.take(160)}"); null }
+        ) }).use { encoded ->
+            if (SupertonicTTS.isCancelled()) return ByteArray(0)
+            val embedding = encoded[0] as OnnxTensor
+            val duration = run("duration_predictor", timed("packInput") { mapOf(
+                "text_ids" to longTensor(durationIds, 1, durationLen),
+                "style_dp" to floatTensor(styleDp, 1, 8, 16),
+                "text_mask" to floatTensor(durationMask, 1, 1, durationLen)
+            ) })
+            val natural = TeraDurationCap.seconds(duration[0] * TeraVoices.durationScale(stylePath) / 1.05f,
+                preparedText.punctuated, pausePrefs.getBoolean(TeraDurationCap.KEY, true))
+            val seconds = (natural / modelSpeed).let { if (it.isFinite()) it.coerceAtMost(120f) else it }
+            require(seconds.isFinite() && seconds > 0f)
+            val frames = ceil(seconds * 44100 / 3072).toInt().coerceAtLeast(1)
+            val noise = timed("noise") {
+                val random = Random(1234)
+                val noiseScale = pausePrefs.getFloat(NOISE_SCALE, 1f).coerceIn(0.4f, 1f)
+                FloatArray(144 * frames) { random.nextGaussian().toFloat() * noiseScale }
+            }
+            val shape = embedding.info.shape
+            // A CPU encoder output remains alive while the CPU sampler reads it. Hybrid NPU still expects an array.
+            val hybrid = npuSampler?.let { npuS ->
+                try {
+                    val data = copyOutput(embedding)
+                    timed("samplerNpu") { npuS.sample(noise, frames, data, shape.last().toInt(), styleTtl) }
+                        .also { sessions.remove(sampler)?.close() }
+                } catch (t: Throwable) {
+                    disableNpuSampler("run ${t.javaClass.simpleName}: ${t.message?.take(160)}")
+                    null
+                }
+            }
+            val latent = hybrid ?: run {
+                val borrowed = embedding.takeIf { directBuffers }
+                val inputs = timed("packInput") {
+                    buildMap {
+                        put("initial_latent", floatTensor(noise, 1, 144, frames.toLong()))
+                        put("style_ttl", floatTensor(styleTtl, 1, 50, 256))
+                        put("latent_mask", floatTensor(FloatArray(frames) { 1f }, 1, 1, frames.toLong()))
+                        put("text_mask", floatTensor(textMask, 1, 1, textLen))
+                        put("guidance", floatTensor(floatArrayOf(3f), 1))
+                        if (sampler == TeraQuality.INT8) put("steps", longTensor(longArrayOf(TeraQuality.steps(appContext).toLong()), 1))
+                        put("text_emb", borrowed ?: floatTensor(copyOutput(embedding), *shape))
+                    }
+                }
+                run(sampler, inputs, borrowed)
+            }
+            Sampled(latent, frames, seconds)
         }
-        if (hybrid != null) com.brahmadeo.supertonic.tts.utils.DiagLog.i("TeraTTS", "Sampler hybrid frames=$frames text=${embeddingShape.last()} ms=${android.os.SystemClock.elapsedRealtime() - samplerStarted} npuSteps=${npuSampler?.npuSteps} fallback=${npuSampler?.fallbackSteps}")
-        val (latent, _) = if (hybrid != null) hybrid to longArrayOf(1, 144, frames.toLong()) else run(sampler, mapOf(
-            "initial_latent" to floatTensor(noise, 1, 144, frames.toLong()),
-            "text_emb" to floatTensor(embedding, *embeddingShape),
-            "style_ttl" to floatTensor(styleTtl, 1, 50, 256),
-            "latent_mask" to floatTensor(FloatArray(frames) { 1f }, 1, 1, frames.toLong()),
-            "text_mask" to floatTensor(textMask, 1, 1, textLen),
-            "guidance" to floatTensor(floatArrayOf(3f), 1)
-        ) + if (sampler == TeraQuality.INT8) mapOf("steps" to longTensor(longArrayOf(TeraQuality.steps(appContext).toLong()), 1)) else emptyMap())
         if (SupertonicTTS.isCancelled()) return ByteArray(0)
+        val (latent, frames, seconds) = sampled
         val maxSamples = (seconds * 44100).roundToInt()
         val output = java.io.ByteArrayOutputStream(min(maxSamples * 2, 1_000_000))
         var emitted = 0
@@ -302,47 +369,58 @@ class TeraEngine(private val root: File, context: Context,
         for ((contextStart, start, end) in TeraVocoderChunks.plan(frames)) {
             if (SupertonicTTS.isCancelled()) return ByteArray(0)
             val count = end - contextStart
-            val slice = FloatArray(144 * count)
-            for (channel in 0 until 144) {
-                System.arraycopy(latent, channel * frames + contextStart, slice, channel * count, count)
+            fun input(size: Int): OnnxTensor = timed("windowInput") {
+                if (directBuffers) {
+                    val buffer = vocoderBuffer.fill(latent, frames, contextStart, count, size)
+                    OnnxTensor.createTensor(env, buffer, longArrayOf(1, 144, size.toLong()))
+                } else {
+                    val slice = FloatArray(144 * size)
+                    for (channel in 0 until 144) {
+                        System.arraycopy(latent, channel * frames + contextStart, slice, channel * size, count)
+                    }
+                    floatTensor(slice, 1, 144, size.toLong())
+                }
             }
             val npu = npuSession(count)
-            val (wave, _) = if (npu == null) run("vocoder", mapOf("latent" to floatTensor(slice, 1, 144, count.toLong()))) else {
+            val wave = if (npu == null) run("vocoder", mapOf("latent" to input(count))) else {
                 val size = if (count <= TeraVocoderChunks.FIRST) TeraVocoderChunks.FIRST else TeraVocoderChunks.NEXT + TeraVocoderChunks.CONTEXT
-                val padded = FloatArray(144 * size)
-                for (channel in 0 until 144) System.arraycopy(slice, channel * count, padded, channel * size, count)
-                val input = floatTensor(padded, 1, 144, size.toLong())
                 val result = try {
-                    com.brahmadeo.supertonic.tts.utils.Npu.exclusive { npu.run(mapOf("latent" to input)) }.use { result ->
-                        val tensor = result[0] as OnnxTensor
-                        val wave = FloatArray(tensor.info.shape.fold(1L) { a, b -> a * b }.toInt()).also { tensor.floatBuffer.get(it) }
-                        require(wave.all { it.isFinite() }) { "non-finite NPU audio" }
-                        npuRunFailures = 0
-                        wave to tensor.info.shape
+                    input(size).use { tensor ->
+                        timed("vocoderNpu") {
+                            com.brahmadeo.supertonic.tts.utils.Npu.exclusive { npu.run(mapOf("latent" to tensor)) }
+                        }.use { result ->
+                            val audio = copyOutput(result[0] as OnnxTensor)
+                            require(audio.all { it.isFinite() }) { "non-finite NPU audio" }
+                            npuRunFailures = 0
+                            audio
+                        }
                     }
                 } catch (t: Throwable) {
                     // A failure during inference must not drop audio: redo this window on CPU, retry the NPU later.
                     pauseNpu("run: ${t.javaClass.simpleName}")
                     null
-                } finally { input.close() }
-                result ?: run("vocoder", mapOf("latent" to floatTensor(slice, 1, 144, count.toLong())))
+                }
+                result ?: run("vocoder", mapOf("latent" to input(count)))
             }
             val discard = (start - contextStart) * 3072
             val available = min((end - start) * 3072, wave.size - discard)
             val samples = min(available, maxSamples - emitted)
             if (samples <= 0) break
             val last = end == frames || emitted + samples >= maxSamples
-            val piece = if (!last) wave.copyOfRange(discard, discard + samples).also { peak = max(peak, TeraTimeStretch.peakRms(it)) } else {
-                // The phrase end: a final consonant still sounding at the predicted duration may run on (≤ 80 ms),
-                // then a 10 ms fade, so a cut inside sound does not click.
-                val chunk = wave.copyOfRange(discard, discard + available)
-                peak = max(peak, TeraTimeStretch.peakRms(chunk, 0, samples))
-                chunk.copyOf(samples + TeraTimeStretch.extension(chunk, samples, peak)).also { TeraTimeStretch.fadeOut(it) }
+            val piece = timed("trim") {
+                if (!last) {
+                    wave.copyOfRange(discard, discard + samples).also { peak = max(peak, TeraTimeStretch.peakRms(it)) }
+                } else {
+                    // Let the final consonant run on up to 80 ms, then fade out over 10 ms.
+                    val chunk = wave.copyOfRange(discard, discard + available)
+                    peak = max(peak, TeraTimeStretch.peakRms(chunk, 0, samples))
+                    chunk.copyOf(samples + TeraTimeStretch.extension(chunk, samples, peak)).also { TeraTimeStretch.fadeOut(it) }
+                }
             }
             emitted += samples
             if (held != null) held += piece else {
-                val pcm = loudness.pcm(piece)
-                output.write(pcm)
+                val pcm = timed("pcm") { loudness.pcm(piece) }
+                timed("copyPcm") { output.write(pcm) }
                 listener?.onAudioChunk(sessionId, pcm)
             }
             if (last) break
@@ -350,12 +428,16 @@ class TeraEngine(private val root: File, context: Context,
         if (held != null && held.isNotEmpty()) {
             val all = FloatArray(held.sumOf { it.size }); var at = 0
             for (piece in held) { System.arraycopy(piece, 0, all, at, piece.size); at += piece.size }
-            val pcm = loudness.pcm(TeraTimeStretch.stretch(all, stretchRate))
-            output.write(pcm)
+            val stretched = timed("stretch") { TeraTimeStretch.stretch(all, stretchRate) }
+            val pcm = timed("pcm") { loudness.pcm(stretched) }
+            timed("copyPcm") { output.write(pcm) }
             listener?.onAudioChunk(sessionId, pcm)
         }
-        return output.toByteArray()
+        return timed("copyPcm") { output.toByteArray() }
     }
+
+    private data class PreparedText(val punctuated: String, val ids: LongArray, val durationIds: LongArray)
+    private data class Sampled(val latent: FloatArray, val frames: Int, val seconds: Float)
 
     companion object {
         const val NPU_SAMPLER_STEPS = "tera_npu_sampler_steps"

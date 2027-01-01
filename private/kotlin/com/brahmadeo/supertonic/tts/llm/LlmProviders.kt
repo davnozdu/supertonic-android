@@ -104,13 +104,9 @@ object LlmProviders {
             }
             val code = connection.responseCode
             // Never put provider response bodies (potential secrets/text) in errors or logs.
-            require(code in 200..299) { when (code) {
-                401, 403 -> "API HTTP $code: сервер отказал в доступе; проверьте ключ и разрешения аккаунта"
-                402 -> "API HTTP 402: на счёте этого сервера закончились средства; пополните баланс или выберите другой сервер"
-                429 -> "API HTTP 429: лимит запросов; повторите позже"
-                else -> "API HTTP $code"
-            } }
-            val bytes = connection.inputStream.use { it.readNBytesCompat(512 * 1024) }
+            require(code in 200..299) { httpError(code, connection, gemini) }
+            // Список моделей плана ChatGPT длиннее полумегабайта: у каждой модели там её полные инструкции.
+            val bytes = connection.inputStream.use { it.readNBytesCompat(if (body == null) 16 * 1024 * 1024 else 512 * 1024) }
             cancellation?.check()
             check(!expired.get()) { "LLM превышен лимит запроса" }
             return JSONObject(String(bytes, Charsets.UTF_8))
@@ -120,6 +116,26 @@ object LlmProviders {
             if (expired.get()) throw IllegalStateException("LLM превышен лимит запроса", e)
             throw e
         } finally { watchdog.cancel(false); activeHttp.remove(connection); cancellation?.detach(connection); connection.disconnect() }
+    }
+    /** Fixed text for an HTTP error. Gemini answers a wrong key and an unsupported country with HTTP 400, so its
+     * error body is read (at most 16 KB) and mapped to a fixed text; the body itself is never shown or logged. */
+    private fun httpError(code: Int, connection: HttpURLConnection, gemini: Boolean): String {
+        if (gemini) {
+            val body = runCatching {
+                connection.errorStream?.use { stream ->
+                    val out = java.io.ByteArrayOutputStream(); val buffer = ByteArray(4096)
+                    while (out.size() < 16 * 1024) { val n = stream.read(buffer); if (n < 0) break; out.write(buffer, 0, n) }
+                    String(out.toByteArray(), Charsets.UTF_8)
+                }
+            }.getOrNull()
+            GeminiApi.errorMessage(code, body)?.let { return it }
+        }
+        return when (code) {
+            401, 403 -> "API HTTP $code: сервер отказал в доступе; проверьте ключ и разрешения аккаунта"
+            402 -> "API HTTP 402: на счёте этого сервера закончились средства; пополните баланс или выберите другой сервер"
+            429 -> "API HTTP 429: лимит запросов; повторите позже"
+            else -> "API HTTP $code"
+        }
     }
     private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
         val out = java.io.ByteArrayOutputStream()
@@ -133,6 +149,7 @@ object LlmProviders {
             val response = http(OpenAiCompatApi.url(c.customEndpoint, "/models"), c.customKey, deadlineMs = 15000, allowHttp = true)
             return OpenAiCompatApi.models(response).ifEmpty { throw IllegalStateException("Сервер не вернул список моделей") }
         }
+        if (provider == "chatgpt") return chatGptModels(15000, null)
         if (provider == "deepseek") {
             require(c.deepseekKey.isNotBlank()) { "Введите ключ DeepSeek" }
             return DeepSeekApi.models(http(DeepSeekApi.ENDPOINT + "/models", c.deepseekKey))
@@ -164,7 +181,8 @@ object LlmProviders {
             for (i in 0 until array.length()) {
                 val model = array.getJSONObject(i)
                 val methods = model.optJSONArray("supportedGenerationMethods") ?: JSONArray()
-                if ((0 until methods.length()).any { methods.optString(it) == "generateContent" }) result += model.getString("name").removePrefix("models/")
+                val name = model.optString("name").removePrefix("models/")
+                if ((0 until methods.length()).any { methods.optString(it) == "generateContent" } && GeminiApi.textModel(name)) result += name
             }
             page = response.optString("nextPageToken")
             if (page.isEmpty()) return result.distinct().sorted()
@@ -199,7 +217,7 @@ object LlmProviders {
      * up to 40 items in one list DeepSeek miscounted ("изменено число ответов") and a whole batch lost its check. */
     fun verifyStress(c: LlmConfig, items: List<StressCheck.Item>, gemini: Boolean, stopped: () -> Boolean = { false }, provider: String = if (gemini) "gemini" else "ollama"): List<Int?> {
         val thinking = verifyThinkingOverride ?: false
-        lastVerifier = (if (provider == "tokenharbor") c.tokenharborModel else if (provider == "apinex") c.apinexModel
+        lastVerifier = (if (provider == "chatgpt") c.chatgptModel.ifBlank { "chatgpt" } else if (provider == "tokenharbor") c.tokenharborModel else if (provider == "apinex") c.apinexModel
             else if (provider == "deepseek") c.deepseekModel else if (provider == "custom") c.customModel
             else if (gemini) c.geminiModel else c.ollamaModel) + if (thinking) "+thinking" else ""
         val out = arrayOfNulls<Int>(items.size)
@@ -276,7 +294,9 @@ object LlmProviders {
         cancellation?.check()
         val started = SystemClock.elapsedRealtime()
         fun remaining() = (deadlineMs - (SystemClock.elapsedRealtime() - started)).coerceAtLeast(1)
-        return if (provider == "custom") {
+        return if (provider == "chatgpt") {
+            chatGpt(c, system, prompt, if (c.chatgptThinking) effort ?: c.chatgptEffort else "none", ::remaining, cancellation) {}
+        } else if (provider == "custom") {
             require(c.customEndpoint.isNotBlank() && c.customModel.isNotBlank()) { "Укажите адрес сервера и модель" }
             val url = OpenAiCompatApi.url(c.customEndpoint, "/chat/completions")
             fun ask(tokenField: String, sendEffort: Boolean): String {
@@ -311,19 +331,12 @@ object LlmProviders {
         } else if (gemini) {
             require(c.geminiKey.isNotBlank() && c.geminiModel.isNotBlank()) { "Выберите модель Gemini и укажите ключ" }
             require(c.geminiModel.matches(Regex("[A-Za-z0-9._-]+"))) { "Некорректное имя модели" }
-            val generationConfig = JSONObject().put("temperature", temperature).put("maxOutputTokens", tokens)
-                .put("responseMimeType", "application/json").put("responseJsonSchema", responseSchema)
-            ThinkingPolicy.gemini(c.geminiModel, c.geminiThinking)?.let {
-                generationConfig.put("thinkingConfig", JSONObject().put(it.field, it.value).put("includeThoughts", false))
-            }
+            val generationConfig = GeminiApi.generationConfig(c.geminiModel, c.geminiThinking, temperature, tokens, responseSchema)
             val body = JSONObject().put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
                 .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
                 .put("generationConfig", generationConfig)
             val response = http("https://generativelanguage.googleapis.com/v1beta/models/${c.geminiModel}:generateContent", c.geminiKey, body, true, remaining(), cancellation)
-            val candidate = response.getJSONArray("candidates").getJSONObject(0)
-            if (candidate.optString("finishReason") == "MAX_TOKENS") throw CloudOutputLimitException()
-            val parts = candidate.getJSONObject("content").getJSONArray("parts")
-            (0 until parts.length()).filter { !parts.getJSONObject(it).optBoolean("thought") }.joinToString("") { parts.getJSONObject(it).optString("text") }
+            GeminiApi.content(response)
         } else {
             require(c.ollamaModel.isNotBlank()) { "Выберите модель Ollama" }
             val controlKey = c.ollamaEndpoint + "/" + c.ollamaModel
@@ -350,6 +363,35 @@ object LlmProviders {
             response.getJSONObject("message").getString("content")
         }
     }
+    /** ChatGPT by the user's plan. A token withdrawn before its time is renewed once, a length of thinking the model does
+     * not know is asked no more; both only while nothing has been said yet. */
+    private fun chatGpt(c: LlmConfig, system: String, prompt: String, thinking: String, remaining: () -> Long,
+                        cancellation: CloudCancellation?, onText: (String) -> Unit): String {
+        val model = ChatGptApi.model(c.chatgptModel) { chatGptModels(remaining(), cancellation) }
+        var refused: String? = null
+        while (true) {
+            val effort = ChatGptApi.effort(model, thinking)
+            val token = ChatGptPlan.access(refused)
+            val out = StringBuilder()
+            try {
+                val reader = ChatGptApi.Reader { out.append(it); onText(it) }
+                httpStream(ChatGptPlan.API + "/responses", token, ChatGptApi.request(model, system, prompt, effort), false, remaining(), cancellation, plan = true, line = reader::line)
+                // Cut off: a part of an answer is not an answer.
+                if (!reader.done) throw java.io.IOException("Ответ ChatGPT оборвался")
+                return out.toString()
+            } catch (e: Exception) {
+                val why = e.message.orEmpty()
+                if (out.isNotEmpty()) throw e
+                if (why.startsWith("API HTTP 401") && refused == null) { refused = token; continue }
+                if (!ChatGptApi.refuse(model, effort, why)) throw e
+            }
+        }
+    }
+    private fun chatGptModels(deadlineMs: Long, cancellation: CloudCancellation?): List<String> {
+        val token = ChatGptPlan.access()
+        fun ask(key: String) = ChatGptApi.models(http(ChatGptPlan.API + "/models", key, deadlineMs = minOf(15000L, deadlineMs), cancellation = cancellation))
+        return try { ask(token) } catch (e: IllegalArgumentException) { if (e.message.orEmpty().startsWith("API HTTP 401")) ask(ChatGptPlan.access(token)) else throw e }
+    }
     /** A plain-text answer streamed as it is written: [onText] gets each new piece, the whole text is returned. For a
      * retelling read aloud as it comes («Умная книга»): the first sentence plays in about a second instead of after
      * the whole answer (3–5 s). Thinking is off. */
@@ -363,6 +405,7 @@ object LlmProviders {
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content", system))
             .put(JSONObject().put("role", "user").put("content", prompt))
         when (provider) {
+            "chatgpt" -> chatGpt(c, system, prompt, "none", ::remaining, cancellation, ::piece)
             "custom" -> {
                 require(c.customEndpoint.isNotBlank() && c.customModel.isNotBlank()) { "Укажите адрес сервера и модель" }
                 val url = OpenAiCompatApi.url(c.customEndpoint, "/chat/completions")
@@ -409,20 +452,24 @@ object LlmProviders {
             }
             "gemini" -> {
                 require(c.geminiKey.isNotBlank() && c.geminiModel.matches(Regex("[A-Za-z0-9._-]+"))) { "Выберите модель Gemini и укажите ключ" }
-                val generationConfig = JSONObject().put("temperature", temperature).put("maxOutputTokens", tokens)
-                ThinkingPolicy.gemini(c.geminiModel, false)?.let {
-                    generationConfig.put("thinkingConfig", JSONObject().put(it.field, it.value).put("includeThoughts", false))
-                }
+                val generationConfig = GeminiApi.generationConfig(c.geminiModel, false, temperature, tokens, null)
                 val body = JSONObject().put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
                     .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
                     .put("generationConfig", generationConfig)
                 httpStream("https://generativelanguage.googleapis.com/v1beta/models/${c.geminiModel}:streamGenerateContent?alt=sse",
                     c.geminiKey, body, true, remaining(), cancellation) { line ->
                     if (!line.startsWith("data:")) return@httpStream
-                    val candidate = JSONObject(line.removePrefix("data:").trim()).optJSONArray("candidates")?.optJSONObject(0) ?: return@httpStream
-                    val parts = candidate.optJSONObject("content")?.optJSONArray("parts")
-                    if (parts != null) for (i in 0 until parts.length()) parts.optJSONObject(i)?.takeIf { !it.optBoolean("thought") }?.let { piece(it.optString("text")) }
-                    if (candidate.optString("finishReason") == "MAX_TOKENS") throw CloudOutputLimitException()
+                    val event = JSONObject(line.removePrefix("data:").trim())
+                    val candidate = event.optJSONArray("candidates")?.optJSONObject(0)
+                    if (candidate == null) {
+                        event.optJSONObject("promptFeedback")?.optString("blockReason")?.takeIf { it.isNotEmpty() }
+                            ?.let { GeminiApi.content(JSONObject().put("promptFeedback", JSONObject().put("blockReason", it))) }
+                        return@httpStream
+                    }
+                    piece(GeminiApi.text(candidate))
+                    val finish = candidate.optString("finishReason")
+                    if (finish == "MAX_TOKENS") throw CloudOutputLimitException()
+                    GeminiApi.stopped(finish)?.let { throw IllegalStateException(it) }
                 }
             }
             else -> {
@@ -445,14 +492,14 @@ object LlmProviders {
 
     /** Like [http], but the reply is read line by line as it arrives (server-sent events / NDJSON). */
     private fun httpStream(url: String, key: String, body: JSONObject, gemini: Boolean, deadlineMs: Long,
-                           cancellation: CloudCancellation, allowHttp: Boolean = false, line: (String) -> Unit) {
-        cancellation.check()
+                           cancellation: CloudCancellation?, allowHttp: Boolean = false, plan: Boolean = false, line: (String) -> Unit) {
+        cancellation?.check()
         require(URL(url).protocol == "https" || (allowHttp && URL(url).protocol == "http")) { "Нужен адрес http:// или https://" }
         val connection = URL(url).openConnection() as HttpURLConnection
         val expired = java.util.concurrent.atomic.AtomicBoolean()
         val watchdog = timer.schedule({ expired.set(true); runCatching { connection.disconnect() } }, deadlineMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         try {
-            cancellation.attach(connection)
+            cancellation?.attach(connection) ?: activeHttp.add(connection)
             connection.connectTimeout = minOf(6000L, deadlineMs).coerceAtLeast(1).toInt()
             // Pieces come every few hundred ms; a minute of silence means the stream is dead.
             connection.readTimeout = minOf(60_000L, deadlineMs).coerceAtLeast(1).toInt()
@@ -465,28 +512,27 @@ object LlmProviders {
             connection.setRequestProperty("Content-Type", "application/json")
             connection.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = connection.responseCode
-            require(code in 200..299) { when (code) {
-                401, 403 -> "API HTTP $code: сервер отказал в доступе; проверьте ключ и разрешения аккаунта"
-                402 -> "API HTTP 402: на счёте этого сервера закончились средства; пополните баланс или выберите другой сервер"
-                429 -> "API HTTP 429: лимит запросов; повторите позже"
-                else -> "API HTTP $code"
-            } }
+            require(code in 200..299) {
+                if (plan) ChatGptApi.explain(code, runCatching { connection.errorStream?.use { String(it.readNBytesCompat(16 * 1024), Charsets.UTF_8) } }.getOrNull().orEmpty())
+                else httpError(code, connection, gemini)
+            }
             var size = 0
             connection.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 for (text in lines) {
-                    cancellation.check()
+                    cancellation?.check()
                     size += text.length
-                    require(size <= 512 * 1024) { "Слишком большой ответ" }
+                    // The plan wraps every word in an event of its own, and repeats the whole answer at the end.
+                    require(size <= (if (plan) 16 else 1) * 512 * 1024) { "Слишком большой ответ" }
                     line(text)
                 }
             }
-            cancellation.check()
+            cancellation?.check()
             check(!expired.get()) { "LLM превышен лимит запроса" }
         } catch (e: java.io.IOException) {
-            cancellation.check()
+            cancellation?.check()
             if (expired.get()) throw IllegalStateException("LLM превышен лимит запроса", e)
             throw e
-        } finally { watchdog.cancel(false); cancellation.detach(connection); connection.disconnect() }
+        } finally { watchdog.cancel(false); activeHttp.remove(connection); cancellation?.detach(connection); connection.disconnect() }
     }
 
     internal class CloudOutputLimitException : IllegalStateException("LLM исчерпала лимит ответа")

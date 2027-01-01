@@ -102,7 +102,8 @@ class MainActivity : ComponentActivity() {
     private var isBound = false
     private var pendingUpdateFile: File? = null
     private var awaitingInstallPermission = false
-    private var updateDownloadStarted = false
+    private var updateDownloadStarted by mutableStateOf(false)
+    private var rayaOffer by mutableStateOf(false)
 
     private val playbackListener = object : IPlaybackListener.Stub() {
         override fun onStateChanged(isPlaying: Boolean, hasContent: Boolean, isSynthesizing: Boolean) {
@@ -232,6 +233,8 @@ class MainActivity : ComponentActivity() {
         }
 
         if (savedInstanceState == null) handleIntent(intent)
+        // Not while a text was sent here to be read: then at the next start.
+        rayaOffer = intent.action == Intent.ACTION_MAIN && com.brahmadeo.supertonic.tts.readers.RayaInstaller.toOffer(this)
 
         setContent {
             SupertonicTheme(voiceFile = viewModel.selectedVoiceFile.value) {
@@ -278,6 +281,13 @@ class MainActivity : ComponentActivity() {
                         dismissButton = { TextButton(onClick = { viewModel.cancelArticle(); viewModel.showLinkDialog.value = false }) { Text("Отмена") } }
                     )
                 }
+                // One window at a time: after the choice of a model, and not over an update.
+                if (rayaOffer && !viewModel.showModelSelection.value && !viewModel.showLinkDialog.value && viewModel.availableUpdate.value == null && !updateDownloadStarted) {
+                    com.brahmadeo.supertonic.tts.ui.RayaOffer(install = { pendingUpdateFile = it; openPackageInstaller(it) }) {
+                        rayaOffer = false
+                        com.brahmadeo.supertonic.tts.readers.RayaInstaller.offered(this@MainActivity)
+                    }
+                }
                 if (viewModel.showModelSelection.value) {
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = {
@@ -291,20 +301,6 @@ class MainActivity : ComponentActivity() {
                             androidx.compose.foundation.layout.Column(
                                 modifier = androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())
                             ) {
-                                // Standard
-                                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                    androidx.compose.material3.RadioButton(
-                                        selected = viewModel.selectedModel.value == "standard",
-                                        onClick = { viewModel.selectedModel.value = "standard" }
-                                    )
-                                    Column {
-                                        Text(getString(R.string.model_standard_title), style = MaterialTheme.typography.titleMedium)
-                                        Text(getString(R.string.model_standard_desc), style = MaterialTheme.typography.bodySmall)
-                                    }
-                                }
-                                
-                                androidx.compose.foundation.layout.Spacer(modifier = androidx.compose.ui.Modifier.height(16.dp))
-                                
                                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                     androidx.compose.material3.RadioButton(
                                         selected = viewModel.selectedModel.value == AssetManager.TERA_MODEL,
@@ -343,15 +339,6 @@ class MainActivity : ComponentActivity() {
                                 }
                                 if (com.brahmadeo.supertonic.tts.silero.SileroDownload.supported()) {
                                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                        androidx.compose.material3.RadioButton(selected=viewModel.selectedModel.value==AssetManager.SILERO_VOICES_MODEL,
-                                            onClick={ viewModel.selectedModel.value=AssetManager.SILERO_VOICES_MODEL })
-                                        Column {
-                                            Text("Silero RU · 22 голоса · экспериментальная",style=MaterialTheme.typography.titleMedium)
-                                            Text("Отдельная модель v5.5 · ≈77 МБ · CC BY-NC-SA 4.0. 5 штатных и 17 дополнительных голосов.",style=MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-                                    androidx.compose.foundation.layout.Spacer(modifier = androidx.compose.ui.Modifier.height(16.dp))
-                                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                         androidx.compose.material3.RadioButton(
                                             selected = viewModel.selectedModel.value == AssetManager.SILERO_MODEL,
                                             onClick = { viewModel.selectedModel.value = AssetManager.SILERO_MODEL }
@@ -359,16 +346,6 @@ class MainActivity : ComponentActivity() {
                                         Column {
                                             Text(getString(R.string.model_silero_title), style = MaterialTheme.typography.titleMedium)
                                             Text(getString(R.string.model_silero_desc), style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-                                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                        androidx.compose.material3.RadioButton(
-                                            selected = viewModel.selectedModel.value == AssetManager.SILERO_CIS_MODEL,
-                                            onClick = { viewModel.selectedModel.value = AssetManager.SILERO_CIS_MODEL }
-                                        )
-                                        Column {
-                                            Text("Silero CIS · 29 русских голосов", style = MaterialTheme.typography.titleMedium)
-                                            Text("Пак ≈82 МБ · MIT · экспериментальный. Без специальных вопросительных и восклицательных интонаций.", style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                 }
@@ -417,7 +394,6 @@ class MainActivity : ComponentActivity() {
                         isKokoroModel = AssetManager.isKokoro(this@MainActivity),
                         isTeraModel = AssetManager.isTera(this@MainActivity),
                         isSileroModel = AssetManager.isSilero(this@MainActivity),
-                        isCisModel = com.brahmadeo.supertonic.tts.silero.SileroDownload.cis(this@MainActivity),
                         error = viewModel.downloadError.value,
                         onRetry = { startDownload() }
                     )
@@ -653,10 +629,14 @@ class MainActivity : ComponentActivity() {
                         onBackgroundMusicClick = { startActivity(Intent(this, BackgroundMusicActivity::class.java)) },
                         onDeviceCheckClick = { startActivity(Intent(this, DeviceCheckActivity::class.java)) },
                         onMultilingualClick = { startActivity(Intent(this, MultilingualActivity::class.java)) },
+                        onVoiceSampleClick = { startActivity(Intent(this, VoiceSampleActivity::class.java)) },
                         onBooksClick = { startActivity(Intent(this, BooksActivity::class.java)) },
                         onSmartBookClick = { startActivity(Intent(this, SmartBookActivity::class.java)) },
+                        onCardsClick = { startActivity(Intent(this, com.brahmadeo.supertonic.tts.cards.CardsActivity::class.java)) },
+                        onVideoCardClick = { startActivity(Intent(this, com.brahmadeo.supertonic.tts.cards.CardsActivity::class.java).putExtra("video", true)) },
                         onArticleLinkClick = { viewModel.articleError.value = null; viewModel.showLinkDialog.value = true },
                         onSleepTimerClick = { startActivity(Intent(this, SleepTimerActivity::class.java)) },
+                        onDebugClick = { startActivity(Intent(this, DebugActivity::class.java)) },
                         onTtsSettingsClick = { openSystemTtsSettings() },
                         onDeleteModelClick = { viewModel.showModelDeleteDialog.value = true },
 
@@ -694,6 +674,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // The author's voice may have been changed in the multi-voice settings: it is the main voice too.
         getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).getString("selected_voice", null)?.let { viewModel.selectedVoiceFile.value = it }
+        // «Свой голос по образцу» adds, removes and selects voices (and may switch the model) on its own screen.
+        if (VoiceSampleActivity.changed) { VoiceSampleActivity.changed = false; setupVoicesMap(viewModel.currentLang.value) }
         checkResumeState()
         if (awaitingInstallPermission && android.os.Build.VERSION.SDK_INT >= 26 &&
             packageManager.canRequestPackageInstalls()) {
@@ -844,40 +826,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun initializeEngine() {
-        // The INT4 hybrid preset has no duration_predictor.onnx /
-        // text_encoder.onnx for the Rust native engine to load — the .tflite
-        // versions live in the same folder. Skip native init for that preset;
-        // HybridEngine builds itself lazily on the first generateAudio call.
-        if (AssetManager.getModelType(this) == "android_optimized_int8" || AssetManager.isRussianModel(this)) {
-            viewModel.isInitializing.value = false
-            setupVoicesMap(viewModel.currentLang.value)
-            return
-        }
-
-        val modelPath = File(filesDir, "${AssetManager.MODEL_VERSION}/onnx").absolutePath
-        val libPath = applicationInfo.nativeLibraryDir + "/libonnxruntime.so"
-
-        if (SupertonicTTS.isInitialized(modelPath)) {
-            Log.i("MainActivity", "Engine already initialized, skipping reload")
-            viewModel.isInitializing.value = false
-            setupVoicesMap(viewModel.currentLang.value)
-            return
-        }
-
-        viewModel.isInitializing.value = true
-
-        val appCtx = applicationContext
-        lifecycleScope.launch(Dispatchers.IO) {
-            withContext(Dispatchers.Main) {
-                if (!isFinishing && !isDestroyed) setupVoicesMap(viewModel.currentLang.value)
-            }
-
-            if (SupertonicTTS.initialize(modelPath, libPath, xnnThreads = SupertonicTTS.recommendedXnnThreads(appCtx))) {
-                withContext(Dispatchers.Main) {
-                    if (!isFinishing && !isDestroyed) viewModel.isInitializing.value = false
-                }
-            }
-        }
+        // Every model builds its engine lazily on the first synthesis.
+        viewModel.isInitializing.value = false
+        setupVoicesMap(viewModel.currentLang.value)
     }
 
     private fun setupVoicesMap(lang: String) {
@@ -908,38 +859,7 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
-        if (AssetManager.isTera(this)) {
-            AssetManager.russianVoices(this).forEach { viewModel.voiceFiles[com.brahmadeo.supertonic.tts.tera.TeraVoices.label(it)] = "$it.json" }
-            return
-        }
-        val voiceResources = mapOf(
-            "M1.json" to R.string.voice_m1,
-            "M2.json" to R.string.voice_m2,
-            "M3.json" to R.string.voice_m3,
-            "M4.json" to R.string.voice_m4,
-            "M5.json" to R.string.voice_m5,
-            "F1.json" to R.string.voice_f1,
-            "F2.json" to R.string.voice_f2,
-            "F3.json" to R.string.voice_f3,
-            "F4.json" to R.string.voice_f4,
-            "F5.json" to R.string.voice_f5
-        )
-
-        voiceResources.forEach { (filename, resId) ->
-            viewModel.voiceFiles[getLocalizedResource(this, lang, resId)] = filename
-        }
-
-        // Check dynamic dir for default listing
-        val voiceDir = File(filesDir, "${AssetManager.MODEL_VERSION}/voice_styles")
-        if (voiceDir.exists()) {
-            val files = voiceDir.listFiles { _, name -> name.endsWith(".json") }
-            files?.forEach { file ->
-                if (!voiceResources.containsKey(file.name)) {
-                    val friendlyName = file.name.removeSuffix(".json")
-                    viewModel.voiceFiles[friendlyName] = file.name
-                }
-            }
-        }
+        AssetManager.russianVoices(this).forEach { viewModel.voiceFiles[com.brahmadeo.supertonic.tts.tera.TeraVoices.label(it)] = "$it.json" }
     }
 
     private fun generateAndPlay(text: String, voiceTest: Boolean = false) {

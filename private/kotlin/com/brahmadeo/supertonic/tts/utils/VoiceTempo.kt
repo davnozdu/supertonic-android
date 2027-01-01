@@ -74,6 +74,7 @@ object VoiceTempo {
         val frame = maxOf(1, rate / 100)
         val n = pcm.size / 2 / frame
         if (n == 0) return 0
+        if (pcm.size >= 4096) NativeAudioDsp.speechDuration(pcm, frame)?.let { return it }
         val rms = DoubleArray(n) { f ->
             var sum = 0.0
             for (i in 0 until frame) {

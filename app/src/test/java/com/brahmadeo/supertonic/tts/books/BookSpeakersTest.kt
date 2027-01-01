@@ -9,40 +9,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BookSpeakersTest {
-    private val cis = listOf("ru_aigul", "ru_albina", "ru_alexandr", "ru_alfia", "ru_alfia2", "ru_bogdan", "ru_dmitriy",
-        "ru_ekaterina", "ru_vika", "ru_gamat", "ru_igor", "ru_karina", "ru_kejilgan", "ru_kermen", "ru_marat", "ru_miyau",
-        "ru_nurgul", "ru_oksana", "ru_onaoy", "ru_ramilia", "ru_roman", "ru_safarhuja", "ru_saida", "ru_sibday", "ru_zara",
-        "ru_zhadyra", "ru_zhazira", "ru_zinaida", "ru_eduard")
+    // Bundled voices with a known gender (the Silero v5.5 CIS pack these tests used was removed in 5.0.10).
+    private val pool = listOf("marius", "jean", "javert", "aidar", "eugene", "dima", "ru_m1", "ru_m5",
+        "alba", "eponine", "fantine", "cosette", "kseniya", "baya", "masha")
 
     private fun character(id: String, gender: String, speaker: Int, hint: String? = null, mentions: Int = 10) =
         BookPackage.Character(id, id, gender, speaker, mentions, listOf(id), hint)
 
     @Test fun narratorFirstThenCharactersThenOthersFromTheRest() {
         val cast = BookPackage.Cast(listOf("s1"), listOf(
-            character("a", "m", 50, hint = "ru_igor"),
-            character("b", "m", 40),                       // no hint: must not take ru_igor or ru_roman
-            character("c", "m", 30, hint = "ru_roman"),
-            character("d", "f", 20, hint = "ru_dmitriy"),  // the narrator's voice (and male): ignored
+            character("a", "m", 50, hint = "marius"),
+            character("b", "m", 40),                       // no hint: must not take marius or jean
+            character("c", "m", 30, hint = "jean"),
+            character("d", "f", 20, hint = "aidar"),  // the narrator's voice (and male): ignored
             character("e", "m", 0, mentions = 3),          // minor: «прочие»
             character("f", "?", 90),                       // unknown gender: «прочие»
             character("g", "f", 1, mentions = 40),         // chosen by hand
         ), emptyList())
-        val result = BookVoiceAssign.assign(cast, cis, author = "ru_dmitriy", manual = mapOf("g" to "ru_zinaida"))
+        val result = BookVoiceAssign.assign(cast, pool, author = "aidar", manual = mapOf("g" to "alba"))
         val voices = result.characters
-        assertEquals("ru_igor", voices["a"]); assertEquals("ru_roman", voices["c"]); assertEquals("ru_zinaida", voices["g"])
-        assertTrue(voices["b"] !in setOf("ru_igor", "ru_roman") && BookVoiceAssign.gender(voices["b"]!!) == "m")
+        assertEquals("marius", voices["a"]); assertEquals("jean", voices["c"]); assertEquals("alba", voices["g"])
+        assertTrue(voices["b"] !in setOf("marius", "jean") && BookVoiceAssign.gender(voices["b"]!!) == "m")
         assertEquals("f", BookVoiceAssign.gender(voices["d"]!!))
         assertNull(voices["e"]); assertNull(voices["f"])
-        assertTrue("ru_dmitriy" !in voices.values)
+        assertTrue("aidar" !in voices.values)
         // «прочие» take what is left: their own gender, not the narrator, not any character's voice.
         assertEquals("m", BookVoiceAssign.gender(result.male!!)); assertEquals("f", BookVoiceAssign.gender(result.female!!))
-        assertTrue(result.male !in voices.values && result.female !in voices.values && result.male != "ru_dmitriy")
+        assertTrue(result.male !in voices.values && result.female !in voices.values && result.male != "aidar")
     }
 
     @Test fun othersKeepOneVoiceEvenWhenCharactersWantAll() {
         val men = (1..20).map { character("m$it", "m", 100 - it) }
-        val result = BookVoiceAssign.assign(BookPackage.Cast(listOf("s1"), men, emptyList()), cis, author = "ru_dmitriy")
-        val male = cis.count { BookVoiceAssign.gender(it) == "m" } - 1  // without the narrator
+        val result = BookVoiceAssign.assign(BookPackage.Cast(listOf("s1"), men, emptyList()), pool, author = "aidar")
+        val male = pool.count { BookVoiceAssign.gender(it) == "m" } - 1  // without the narrator
         assertEquals(male - 1, result.characters.size)                    // one left for the «прочие»
         assertTrue(result.male != null && result.male !in result.characters.values)
     }
@@ -50,19 +49,19 @@ class BookSpeakersTest {
     @Test fun aVoiceIsNeverGivenToTwoCharacters() {
         // Двое просят один и тот же голос подсказкой: второй его не получает — голос уже занят.
         val cast = BookPackage.Cast(listOf("s1"), listOf(
-            character("a", "m", 50, hint = "ru_igor"),
-            character("b", "m", 40, hint = "ru_igor"),
+            character("a", "m", 50, hint = "marius"),
+            character("b", "m", 40, hint = "marius"),
             character("c", "m", 30),
             character("d", "f", 20),
-            character("e", "f", 10, hint = "ru_vika"),
-            character("g", "f", 5, hint = "ru_vika"),
+            character("e", "f", 10, hint = "eponine"),
+            character("g", "f", 5, hint = "eponine"),
         ), emptyList())
-        val result = BookVoiceAssign.assign(cast, cis, author = "ru_dmitriy")
+        val result = BookVoiceAssign.assign(cast, pool, author = "aidar")
         val voices = result.characters.values.toList()
-        assertEquals("ru_igor", result.characters["a"])
-        assertTrue(result.characters["b"] != "ru_igor")
+        assertEquals("marius", result.characters["a"])
+        assertTrue(result.characters["b"] != "marius")
         assertEquals(voices.size, voices.distinct().size)
-        assertTrue(result.male !in voices && result.female !in voices && "ru_dmitriy" !in voices)
+        assertTrue(result.male !in voices && result.female !in voices && "aidar" !in voices)
     }
 
     @Test fun teraAndUnknownVoiceGenders() {
@@ -100,7 +99,7 @@ class BookSpeakersTest {
             character("third", "f", 2),
             character("emperor", "m", 0, mentions = 80),      // often mentioned, never speaks: «прочие»
         ), emptyList())
-        val voices = BookVoiceAssign.assign(cast, cis, author = "ru_dmitriy").characters
+        val voices = BookVoiceAssign.assign(cast, pool, author = "aidar").characters
         assertTrue("hero" in voices && "talker" in voices && "third" in voices)
         assertNull(voices["emperor"])
     }

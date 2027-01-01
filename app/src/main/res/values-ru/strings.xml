@@ -37,11 +37,9 @@
     <string name="play_now">Воспроизвести сейчас</string>
     <string name="added_to_queue">Добавлено в очередь</string>
 
-    <string name="model_download_title">Скачать модели Supertonic 3?</string>
-    <string name="model_download_message">Supertonic 3 поддерживает 31 язык и требует одноразовой загрузки (~400 МБ). Скачать сейчас?</string>
     <string name="model_download_button">Скачать</string>
     <string name="model_delete_title">Удалить TTS-модели?</string>
-    <string name="model_delete_message">Это удалит все модели Supertonic 3 и стили голосов. Их можно будет скачать заново позже.</string>
+    <string name="model_delete_message">Удалить модель Tera и её голоса с телефона? Позже модель можно скачать заново.</string>
     <string name="model_delete_tera_message">Это удалит TeraTTSv2, русские голоса и словарь ударений. Позже их можно скачать заново.</string>
     <string name="model_deleted_msg">TTS-модели удалены</string>
 
@@ -103,10 +101,6 @@
     <string name="model_selection_title">Выбор TTS-модели</string>
     <string name="action_model_packs">Модели и голосовые пакеты</string>
     <string name="model_select_download">Выбрать / скачать</string>
-    <string name="model_standard_title">Стандартная (Supertone)</string>
-    <string name="model_standard_desc">Оригинальные модели Supertonic 3. Стабильно и надёжно.</string>
-    <string name="model_android_optimized_title">Оптимизировано для Android (Reza2kn)</string>
-    <string name="model_android_optimized_desc">Оптимизированный форк с несколькими вариантами точности.</string>
     <string name="model_android_int8_title">Android (INT8)</string>
     <string name="model_android_int8_desc">Оптимизированный гибрид: INT4 + INT8 VE + FP32 вокодер.</string>
     <string name="model_android_fp32_title">FP32 (большая, исходная)</string>
@@ -160,16 +154,6 @@
     <string name="notif_paused">Пауза</string>
 
     <!-- Voices -->
-    <string name="voice_m1">Алекс — живой, бодрый</string>
-    <string name="voice_m2">Джеймс — низкий, спокойный</string>
-    <string name="voice_m3">Роберт — отточенный, властный</string>
-    <string name="voice_m4">Сэм — мягкий, дружелюбный</string>
-    <string name="voice_m5">Дэниел — тёплый, успокаивающий</string>
-    <string name="voice_f1">Сара — спокойная, собранная</string>
-    <string name="voice_f2">Лили — звонкая, весёлая</string>
-    <string name="voice_f3">Джессика — профессиональная, чёткая</string>
-    <string name="voice_f4">Оливия — звонкая, уверенная</string>
-    <string name="voice_f5">Эмили — добрая, нежная</string>
 
     <!-- Lexicon / Playback toggles (Lexicon screen sections) -->
     <string name="section_punctuation">Пунктуация</string>
@@ -227,7 +211,7 @@
     <string name="clear_history_msg">Удалить все записи из истории?</string>
     <string name="search_history_placeholder">Поиск в истории…</string>
     <string name="action_retry_download">Повторить загрузку</string>
-    <string name="download_intro">Загрузка модели Supertonic 3. Поддерживает 31 язык — это разовая загрузка.</string>
+    <string name="download_intro">Загрузка выбранной модели озвучки — это разовая загрузка.</string>
     <string name="download_intro_tera">Загрузка TeraTTSv2 для русского языка и готового словаря ударений. При повторе уже скачанные файлы сохранятся.</string>
     <string name="download_tera_in_progress">Подготовка TeraTTSv2</string>
     <string name="download_file_status">Загрузка %1$s</string>
@@ -251,7 +235,7 @@
     <string name="assets_not_ready">Ресурсы не готовы. Сначала скачайте их на главном экране.</string>
     <string name="model_silero_title">Silero v5.6 — русский</string>
     <string name="model_silero_desc">5 голосов • вопросы и восклицания • 83 МБ • ARM64. Модель CC BY-NC-SA 4.0, для некоммерческого использования.</string>
-    <string name="model_delete_silero_message">Удалить скачанную Silero v5.6? Модели Tera и Supertonic сохранятся.</string>
+    <string name="model_delete_silero_message">Удалить скачанную Silero v5.6? Остальные модели сохранятся.</string>
     <string name="download_intro_silero">Скачиваются готовые Android-файлы Silero v5.6: модель синтеза и вокодер, около 82 МБ. Конвертация не требуется.</string>
     <string name="download_silero_in_progress">Загрузка Silero v5.6</string>
     <string name="shortcut_smart_book">Умная книга</string>

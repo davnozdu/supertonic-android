@@ -27,7 +27,8 @@ internal object BookNameStress {
     /** Слова-кандидаты книги: ключ → (форма, пример предложения). Начало предложения не считается (там любое слово
      * с заглавной), но форма, найденная внутри предложения, потом применяется и в начале. Фамилии и имена из
      * [bookNames] (состав персонажей книги) не отбрасываются даже при совпадении со словарём (Базаров, Шариков, Орлов). */
-    fun candidates(paragraphs: List<String>, bookNames: Set<String> = emptySet()): Map<String, Pair<String, String>> {
+    fun candidates(paragraphs: List<String>, bookNames: Set<String> = emptySet(),
+                   known: (String) -> Boolean = { StressJudgeDictionary.ordinal(it) != null }): Map<String, Pair<String, String>> {
         val out = LinkedHashMap<String, Pair<String, String>>()
         for (p in paragraphs) for (m in word.findAll(p)) {
             val w = m.value
@@ -36,7 +37,7 @@ internal object BookNameStress {
             if (before.isEmpty() || sentenceEnd.containsMatchIn(before) || before.endsWith(":")) continue
             val k = key(w)
             if (k in out) continue
-            if (k !in bookNames && StressJudgeDictionary.ordinal(k) != null) continue
+            if (k !in bookNames && known(k)) continue
             val from = maxOf(0, m.range.first - 120); val to = minOf(p.length, m.range.last + 121)
             out[k] = w to p.substring(from, to).replace('\n', ' ')
             if (out.size >= MAX) return out
@@ -47,8 +48,8 @@ internal object BookNameStress {
     /** Ударения кандидатов от облака (кэш в [folder]); любой сбой — пустой результат, словари решают сами. */
     fun ask(ctx: Context, paragraphs: List<String>, folder: File, source: BookPreparation.Source,
             cancel: LlmProviders.CloudCancellation, bookNames: Set<String> = emptySet()): Map<String, String> = try {
-        if (!com.brahmadeo.supertonic.tts.local.RussianStressVote.dictionaryReady(ctx)) emptyMap() else {
-            val found = candidates(paragraphs, bookNames).values.toList()
+        if (!com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.active(ctx) && !com.brahmadeo.supertonic.tts.local.RussianStressVote.dictionaryReady(ctx)) emptyMap() else {
+            val found = candidates(paragraphs, bookNames) { com.brahmadeo.supertonic.tts.ruaccent.RuAccent2.known(ctx, it) ?: (StressJudgeDictionary.ordinal(it) != null) }.values.toList()
             val result = HashMap<String, String>()
             var disputed = 0; var tie = 0
             val pool = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "NameStress").apply { isDaemon = true } }

@@ -12,5 +12,6 @@ object MultilingualVoice {
     const val SINGLE = "Skaz Один голос"
     const val LEGACY = "Skaz Мультиязычный"
     fun matches(voiceName: String?) = voiceName == NAME || voiceName == SINGLE || voiceName == LEGACY
-    fun single(voiceName: String?) = voiceName == SINGLE
+    /** Голос, записанный самим человеком («ru-supertonic-my_…»), просят ради него самого: он читает всё один. */
+    fun single(voiceName: String?) = voiceName == SINGLE || voiceName?.contains("-supertonic-my_") == true
 }

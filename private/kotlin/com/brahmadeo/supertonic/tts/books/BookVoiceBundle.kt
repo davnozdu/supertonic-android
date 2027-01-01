@@ -64,6 +64,11 @@ object BookVoiceBundle {
     }
     private fun hash(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
 
+    /** ASCII name inside the archive. The user's own voice keeps its file's name ("my_Папа_a52493.wav"): it becomes a hash of
+     * the sound, unique because the engine's voice caches are keyed by the file name. */
+    internal fun archiveName(name: String, sha: String) =
+        if (BASENAME.matches(name)) name else "own_${sha.take(16)}.${name.substringAfterLast('.').lowercase()}"
+
     fun snapshot(ctx: Context, book: Long): Snapshot {
         val pkg = requireNotNull(BookLibrary.get(ctx, book)); val sha = pkg.contentSha256
         fun qualified(v: String) = BookVoiceRef.parse(v)?.key ?: BookVoiceRef(AssetManager.getModelType(ctx), v).key
@@ -84,14 +89,15 @@ object BookVoiceBundle {
             val localKey = BookVoiceRef(ref.model, alias).key; aliases[key] = localKey
             val members = if (ref.model == AssetManager.TERA_MODEL) main.parentFile!!.listFiles()?.filter { it.name in setOf("style_ttl.npy", "style_dp.npy") }.orEmpty() else listOf(main)
             require(main in members && members.size in 1..3)
-            val metadata = JSONArray()
+            val metadata = JSONArray(); var mainName = main.name
             for (file in members) {
-                require(BASENAME.matches(file.name) && file.length() in 1..MAX_FILE)
+                val fileSha = digest(file); val name = archiveName(file.name, fileSha)
+                require(BASENAME.matches(name) && file.length() in 1..MAX_FILE)
                 total += file.length(); require(total <= MAX_TOTAL) { "Голосовые референсы книги больше 96 МБ" }
-                val path = "voices/$alias/${file.name}"; files[path] = file
-                metadata.put(JSONObject().put("name", file.name).put("size", file.length()).put("sha256", digest(file)))
+                val path = "voices/$alias/$name"; files[path] = file; if (file == main) mainName = name
+                metadata.put(JSONObject().put("name", name).put("size", file.length()).put("sha256", fileSha))
             }
-            entries.put(JSONObject().put("voice", localKey).put("source", origin).put("main", main.name).put("label", BookVoiceCatalog.label(ctx, key))
+            entries.put(JSONObject().put("voice", localKey).put("source", origin).put("main", mainName).put("label", BookVoiceCatalog.label(ctx, key))
                 .put("gender", sex).put("age_group", age).put("files", metadata))
         }
         val binding = BookVoiceBinding(chars.mapValues { (_, f) -> f.copy(voice = aliases[f.voice] ?: f.voice) }, roles.mapValues { aliases[it.value] ?: it.value })

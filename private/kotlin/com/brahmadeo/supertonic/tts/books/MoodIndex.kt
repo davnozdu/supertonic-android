@@ -4,20 +4,19 @@ package com.brahmadeo.supertonic.tts.books
  * novel gets «гнетущий ужас», a romance its own) with an English prompt for the music generator; one book keeps a
  * few ([MAX] at most). Found by word windows like [SceneIndex] (every second word); [sections] gives one mood per
  * chapter (the one most of it has) for «по главам». Stored as sorted 8-byte keys + 2-byte mood numbers, base64. */
-class MoodIndex private constructor(private val keys: LongArray, private val values: ShortArray, val moods: List<Mood>,
+class MoodIndex private constructor(private val keys: BookIndexKeys, private val values: ShortArray, val moods: List<Mood>,
                                     val sections: Map<String, Int>) {
     /** [id]: m<N> (files m<N>_<k>.m4a); [name]: the mood in Russian; [music]: the English prompt. */
     data class Mood(val id: String, val name: String, val music: String)
 
     /** The mood of [text] after the words [before] (most words decide), or null when no word of it is known. */
-    fun find(text: String, before: List<String>): Mood? {
+    fun find(text: String, before: List<String>): Mood? =
+        if (keys.isEmpty()) null else find(WordWindows(ReplyIndex.words(text), before))
+
+    internal fun find(windows: WordWindows): Mood? {
         if (keys.isEmpty()) return null
-        val window = ArrayDeque(before.takeLast(WINDOW - 1))
         val votes = HashMap<Int, Int>()
-        for (w in ReplyIndex.words(text)) {
-            window.addLast(w); while (window.size > WINDOW) window.removeFirst()
-            if (window.size < WINDOW) continue
-            val i = keys.binarySearch(ReplyIndex.key(window))
+        for (i in keys.lookup(windows.keys)) {
             if (i >= 0) votes.merge(values[i].toInt(), 1, Int::plus)
         }
         return votes.maxByOrNull { it.value }?.key?.let { moods.getOrNull(it) }
@@ -61,7 +60,7 @@ class MoodIndex private constructor(private val keys: LongArray, private val val
             fun build(): MoodIndex {
                 val sorted = entries.entries.sortedBy { it.key }
                 val sections = perSection.mapValues { (_, counts) -> counts.maxBy { it.value }.key }
-                return MoodIndex(LongArray(sorted.size) { sorted[it].key }, ShortArray(sorted.size) { sorted[it].value.toShort() }, moods, sections)
+                return MoodIndex(BookIndexKeys(LongArray(sorted.size) { sorted[it].key }), ShortArray(sorted.size) { sorted[it].value.toShort() }, moods, sections)
             }
         }
 
@@ -84,9 +83,9 @@ class MoodIndex private constructor(private val keys: LongArray, private val val
                 require(values[i] in 0 until moods.size) { "Некорректная разметка настроений" }
                 require(i == 0 || keys[i] > keys[i - 1]) { "Разметка настроений не упорядочена" }
             }
-            return MoodIndex(keys, values, moods, sections)
+            return MoodIndex(BookIndexKeys(keys), values, moods, sections)
         }
 
-        val EMPTY = MoodIndex(LongArray(0), ShortArray(0), emptyList(), emptyMap())
+        val EMPTY = MoodIndex(BookIndexKeys(LongArray(0)), ShortArray(0), emptyList(), emptyMap())
     }
 }

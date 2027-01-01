@@ -92,10 +92,14 @@ fun MainScreen(
     onBackgroundMusicClick: () -> Unit = {},
     onDeviceCheckClick: () -> Unit = {},
     onMultilingualClick: () -> Unit = {},
+    onVoiceSampleClick: () -> Unit = {},
     onBooksClick: () -> Unit = {},
     onSmartBookClick: () -> Unit = {},
+    onCardsClick: () -> Unit = {},
+    onVideoCardClick: () -> Unit = {},
     onArticleLinkClick: () -> Unit = {},
     onSleepTimerClick: () -> Unit = {},
+    onDebugClick: () -> Unit = {},
     onModelSelectionClick: () -> Unit = {},
     modelType: String = "",
     onTeraVoicesChanged: () -> Unit = {},
@@ -173,12 +177,24 @@ fun MainScreen(
                             onClick = { showMenu = false; onSettingsSectionClick(com.brahmadeo.supertonic.tts.LlmSettingsActivity.Section.SPATIAL) }
                         )
                         DropdownMenuItem(
+                            text = { Text("Свой голос по образцу · эксперимент") },
+                            onClick = { showMenu = false; onVoiceSampleClick() }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Книги с голосами персонажей") },
                             onClick = { showMenu = false; onBooksClick() }
                         )
                         DropdownMenuItem(
                             text = { Text("Умная книга") },
                             onClick = { showMenu = false; onSmartBookClick() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Аудио- и видеооткрытки") },
+                            onClick = { showMenu = false; onCardsClick() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Видеопоздравление") },
+                            onClick = { showMenu = false; onVideoCardClick() }
                         )
                         DropdownMenuItem(
                             text = { Text("Мультиязычная озвучка") },
@@ -219,6 +235,11 @@ fun MainScreen(
                         DropdownMenuItem(
                             text = { Text(stringResource(AppR.string.action_delete_model), color = MaterialTheme.colorScheme.error) },
                             onClick = { showMenu = false; onDeleteModelClick() }
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Отладка") },
+                            onClick = { showMenu = false; onDebugClick() }
                         )
                     }
                 },
@@ -388,7 +409,9 @@ fun MainScreen(
 
                         VoicePackDownload(modelType,revision=voices.values.toList().hashCode(),onChanged=onTeraVoicesChanged)
                         if (modelType == com.brahmadeo.supertonic.tts.utils.AssetManager.TERA_MODEL) TeraVoiceImport(onChanged = onTeraVoicesChanged)
-                        if (modelType == com.brahmadeo.supertonic.tts.utils.AssetManager.POCKET_MODEL) PocketVoiceImport(onChanged = onTeraVoicesChanged)
+                        if (modelType == com.brahmadeo.supertonic.tts.utils.AssetManager.POCKET_MODEL) OutlinedButton(onClick = onVoiceSampleClick, modifier = Modifier.fillMaxWidth()) {
+                            Text("Свой голос по образцу · эксперимент")
+                        }
 
                         if (!isTeraModel) Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -731,5 +754,5 @@ fun MainScreenPreview() {
 /** The Russian models whose voices can be removed from the list (the old English Supertonic voice styles stay). */
 private fun isRussianVoiceModel(model: String) = model in setOf(
     com.brahmadeo.supertonic.tts.utils.AssetManager.TERA_MODEL, com.brahmadeo.supertonic.tts.utils.AssetManager.SILERO_MODEL,
-    com.brahmadeo.supertonic.tts.utils.AssetManager.SILERO_CIS_MODEL, com.brahmadeo.supertonic.tts.utils.AssetManager.SILERO_VOICES_MODEL, com.brahmadeo.supertonic.tts.utils.AssetManager.KOKORO_MODEL,
+    com.brahmadeo.supertonic.tts.utils.AssetManager.KOKORO_MODEL,
     com.brahmadeo.supertonic.tts.utils.AssetManager.POCKET_MODEL)

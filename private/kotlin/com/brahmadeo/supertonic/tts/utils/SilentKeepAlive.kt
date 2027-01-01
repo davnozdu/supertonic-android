@@ -16,6 +16,8 @@ import android.util.Log
  */
 object SilentKeepAlive {
     private const val TAG = "SilentKeepAlive"
+    /** Tells this track (also from the :soundgen process) from a real player: ExternalAudioSleep skips it. */
+    const val CONTENT_TYPE = AudioAttributes.CONTENT_TYPE_SONIFICATION
     @Volatile private var track: AudioTrack? = null
     @Volatile private var thread: Thread? = null
     private var users = 0
@@ -38,7 +40,7 @@ object SilentKeepAlive {
             val t = AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setContentType(CONTENT_TYPE).build())
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(rate)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
